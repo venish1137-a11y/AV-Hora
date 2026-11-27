@@ -1,0 +1,97 @@
+{
+  "entities": {
+    "HoroscopeRecord": {
+      "title": "HoroscopeRecord",
+      "description": "A user-owned Vedic astrology birth chart, Jagannatha Hora API response, and Gemini AI Jyotish interpretation.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "The UID of the authenticated Google user who owns this horoscope record."
+        },
+        "title": {
+          "type": "string",
+          "description": "Display title for the saved birth chart."
+        },
+        "date": {
+          "type": "string",
+          "description": "Birth date in YYYY-MM-DD format."
+        },
+        "time": {
+          "type": "string",
+          "description": "Birth time in HH:MM:SS format."
+        },
+        "latitude": {
+          "type": "number",
+          "description": "Geographic latitude in decimal degrees (-90 to 90)."
+        },
+        "longitude": {
+          "type": "number",
+          "description": "Geographic longitude in decimal degrees (-180 to 180)."
+        },
+        "timezone": {
+          "type": "number",
+          "description": "UTC offset in hours (-14 to 14)."
+        },
+        "place": {
+          "type": "string",
+          "description": "Birth place name."
+        },
+        "rawJsonResponse": {
+          "type": "string",
+          "description": "Raw JSON payload returned by the Jagannatha Hora /horoscope endpoint."
+        },
+        "lagnaName": {
+          "type": "string",
+          "description": "Ascendant (Lagna) Rasi summary."
+        },
+        "moonRasiName": {
+          "type": "string",
+          "description": "Moon (Chandra) Rasi summary."
+        },
+        "nakshatraName": {
+          "type": "string",
+          "description": "Janma Nakshatra summary."
+        },
+        "aiReading": {
+          "type": "string",
+          "description": "Optional Gemini AI Vedic Jyotish reading and synthesis for this chart."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the record was created (must submit FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the record was last updated (must submit FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "userId",
+        "title",
+        "date",
+        "time",
+        "latitude",
+        "longitude",
+        "timezone",
+        "place",
+        "rawJsonResponse",
+        "lagnaName",
+        "moonRasiName",
+        "nakshatraName",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/horoscopes/{horoscopeId}": {
+      "schema": {
+        "$ref": "#/entities/HoroscopeRecord"
+      },
+      "description": "User-scoped collection storing saved Vedic birth charts and Gemini AI Jyotish readings."
+    }
+  }
+}

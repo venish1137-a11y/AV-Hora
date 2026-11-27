@@ -1,0 +1,94 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isNumberInRange(val, minVal, maxVal) {
+      return (val is int || val is float) && val >= minVal && val <= maxVal;
+    }
+
+    function isValidHoroscope(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.userId == request.auth.uid &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+             data.date is string && data.date.size() >= 4 && data.date.size() <= 20 &&
+             data.time is string && data.time.size() >= 4 && data.time.size() <= 20 &&
+             isNumberInRange(data.latitude, -90.0, 90.0) &&
+             isNumberInRange(data.longitude, -180.0, 180.0) &&
+             isNumberInRange(data.timezone, -14.0, 14.0) &&
+             data.place is string && data.place.size() >= 1 && data.place.size() <= 120 &&
+             data.rawJsonResponse is string && data.rawJsonResponse.size() >= 2 && data.rawJsonResponse.size() <= 200000 &&
+             data.lagnaName is string && data.lagnaName.size() >= 1 && data.lagnaName.size() <= 80 &&
+             data.moonRasiName is string && data.moonRasiName.size() >= 1 && data.moonRasiName.size() <= 80 &&
+             data.nakshatraName is string && data.nakshatraName.size() >= 1 && data.nakshatraName.size() <= 80 &&
+             (!('aiReading' in data) || data.aiReading == null || (data.aiReading is string && data.aiReading.size() <= 50000)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    match /users/{userId}/horoscopes/{horoscopeId} {
+      allow get: if isSignedIn() &&
+                    isValidId(userId) &&
+                    isValidId(horoscopeId) &&
+                    request.auth.uid == userId &&
+                    existing().userId == request.auth.uid;
+
+      allow list: if isSignedIn() &&
+                     isValidId(userId) &&
+                     request.auth.uid == userId;
+
+      allow create: if isSignedIn() &&
+                       isValidId(userId) &&
+                       isValidId(horoscopeId) &&
+                       request.auth.uid == userId &&
+                       isValidHoroscope(incoming()) &&
+                       incoming().keys().hasAll([
+                         'userId', 'title', 'date', 'time', 'latitude', 'longitude', 'timezone',
+                         'place', 'rawJsonResponse', 'lagnaName', 'moonRasiName', 'nakshatraName',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'title', 'date', 'time', 'latitude', 'longitude', 'timezone',
+                         'place', 'rawJsonResponse', 'lagnaName', 'moonRasiName', 'nakshatraName',
+                         'aiReading', 'createdAt', 'updatedAt'
+                       ]);
+
+      allow update: if isSignedIn() &&
+                       isValidHoroscope(incoming()) &&
+                       isValidId(userId) &&
+                       isValidId(horoscopeId) &&
+                       request.auth.uid == userId &&
+                       existing().userId == request.auth.uid &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'title', 'aiReading', 'rawJsonResponse', 'lagnaName', 'moonRasiName', 'nakshatraName', 'updatedAt'
+                       ]);
+
+      allow delete: if isSignedIn() &&
+                       isValidId(userId) &&
+                       isValidId(horoscopeId) &&
+                       request.auth.uid == userId &&
+                       existing().userId == request.auth.uid;
+    }
+  }
+}

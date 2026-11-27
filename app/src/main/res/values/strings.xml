@@ -1,0 +1,36 @@
+<resources>
+    <string name="app_name">Jagannatha Hora</string>
+    <string name="app_subtitle">Global Vedic &amp; AI Astrology</string>
+    <string name="nav_home">Home</string>
+    <string name="nav_chart">Chart</string>
+    <string name="nav_ask_ai">Ask AI</string>
+    <string name="nav_reports">Reports</string>
+    <string name="nav_profile">Profile</string>
+    <string name="nav_kundali">Kundali</string>
+    <string name="nav_life_insights">Life Insights</string>
+    <string name="nav_time_machine">Time</string>
+    <string name="nav_precision_lab">Chakra Lab</string>
+    <string name="nav_charts">Divisional</string>
+    <string name="nav_grahas">Planets</string>
+    <string name="nav_ai">AI Language</string>
+    <string name="nav_api">35 Shastras</string>
+    <string name="nav_saved">Profile</string>
+    <string name="label_date">Birth Date (YYYY-MM-DD)</string>
+    <string name="label_time">Birth Time (HH:MM:SS)</string>
+    <string name="label_place">Place Name</string>
+    <string name="label_latitude">Latitude (°N)</string>
+    <string name="label_longitude">Longitude (°E)</string>
+    <string name="label_timezone">Timezone (UTC Offset)</string>
+    <string name="btn_calculate_horoscope">Calculate Chart</string>
+    <string name="btn_copy_curl">Copy cURL</string>
+    <string name="btn_copy_json">Copy JSON</string>
+    <string name="btn_save_chart">Save Chart</string>
+    <string name="style_south_indian">South Indian</string>
+    <string name="style_north_indian">North Indian</string>
+    <string name="chart_d1_rasi">Rasi Chart (D-1)</string>
+    <string name="chart_d9_navamsa">Navamsa (D-9)</string>
+    <string name="status_loading">Calculating astronomical ephemeris…</string>
+    <string name="empty_saved_charts">No saved profiles or readings yet. Calculate a chart and tap Save to store it on your device.</string>
+    <string name="trust_disclaimer">For guidance and reflection, not a substitute for professional advice.</string>
+    <string name="privacy_birth_note">Your birth data is used strictly to calculate astronomical positions, stored privately on your device, and never shared with third parties.</string>
+</resources>

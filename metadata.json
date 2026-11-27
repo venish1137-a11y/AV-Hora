@@ -1,0 +1,6 @@
+{
+  "name": "Jagannatha Hora",
+  "description": "Vedic astrology birth chart calculator powered by the Jagannatha Hora API with Kundali charts, planetary positions, dashas, and API inspector.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
