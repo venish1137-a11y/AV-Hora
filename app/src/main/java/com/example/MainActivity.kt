@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Bookmarks
@@ -33,8 +34,10 @@ import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.DataObject
 import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.FactCheck
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.LightMode
+import androidx.compose.material.icons.filled.LocalLibrary
 import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.filled.LocationOn
@@ -42,12 +45,15 @@ import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Translate
+import androidx.compose.material.icons.outlined.AccountBalance
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.BarChart
 import androidx.compose.material.icons.outlined.Bookmarks
 import androidx.compose.material.icons.outlined.Dashboard
 import androidx.compose.material.icons.outlined.DataObject
+import androidx.compose.material.icons.outlined.FactCheck
 import androidx.compose.material.icons.outlined.GridView
+import androidx.compose.material.icons.outlined.LocalLibrary
 import androidx.compose.material.icons.outlined.Psychology
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material3.Badge
@@ -98,18 +104,24 @@ import com.example.data.model.DEFAULT_CITY_PRESETS
 import com.example.data.model.LocalTerminologyMode
 import com.example.data.model.TerminologyMode
 import com.example.data.network.JagannathaHoraApi
+import com.example.data.registry.RegistryDestinationTarget
+import com.example.ui.coverage.AvHoraDataCoverageScreen
+import com.example.ui.dashboard.AvHoraDashboardScreen
+import com.example.ui.interpretation.AvHoraInterpretationWorkspaceScreen
+import com.example.ui.library.AvHoraClassicalLibraryScreen
+import com.example.ui.traditions.AvHoraTraditionWorkspaceScreen
 import com.example.data.repository.CloudHoroscopeRepository
 import com.example.data.repository.HoroscopeRepository
-import androidx.compose.runtime.key
+import androidx.credentials.CredentialManager
 import androidx.compose.ui.platform.LocalContext
-import com.example.ui.components.AuthGateScreen
+import com.example.data.auth.AuthSessionState
+import com.example.data.auth.ProtectedFeatureAction
 import com.example.ui.components.CelestialBannerCanvas
 import com.example.ui.components.CosmicStarfieldNebulaBackground
-import com.example.ui.components.NoInternetGateScreen
+import com.example.ui.components.UnlockAiSignInDialog
 import com.example.ui.components.UserAccountChip
 import com.example.ui.components.authStateFlow
-import com.example.ui.components.isInternetAvailable
-import com.example.ui.components.networkConnectivityFlow
+import com.example.ui.components.onGoogleSignInClicked
 import com.example.ui.screens.AiJyotishScreen
 import com.example.ui.screens.ApiExplorerScreen
 import com.example.ui.screens.GrahasScreen
@@ -123,6 +135,12 @@ import com.example.ui.screens.TimeMachineScreen
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.sp
 import com.example.ui.screens.VargaChartsScreen
+import com.example.ui.designsystem.AvHoraAdaptiveScaffold
+import com.example.ui.designsystem.AvHoraEditorialHeaderContainer
+import com.example.ui.designsystem.AvHoraNavDestinationItem
+import com.example.ui.designsystem.AvHoraTheme
+import com.example.ui.designsystem.AvHoraViewportClass
+import com.example.ui.theme.EditorialSerifFontFamily
 import com.example.ui.theme.MyApplicationTheme
 import com.example.ui.theme.PlusJakartaFontFamily
 import com.example.ui.theme.SpaceGroteskFontFamily
@@ -167,65 +185,45 @@ fun AppNavigation(
     onToggleTheme: () -> Unit,
     auth: FirebaseAuth = Firebase.auth
 ) {
-    val context = LocalContext.current
-    val flowOnline by remember(context) { context.networkConnectivityFlow() }
-        .collectAsStateWithLifecycle(initialValue = isInternetAvailable(context))
-    var manualOnlineCheck by remember { mutableStateOf(isInternetAvailable(context)) }
-    val isOnline = flowOnline || manualOnlineCheck
-
     val currentUser by auth.authStateFlow().collectAsStateWithLifecycle(initialValue = auth.currentUser)
-    val user = currentUser
 
-    LaunchedEffect(flowOnline) {
-        manualOnlineCheck = flowOnline
-    }
-
-    if (!isOnline) {
-        NoInternetGateScreen(
-            onRetryConnectionCheck = {
-                manualOnlineCheck = isInternetAvailable(context)
-            }
-        )
-    } else if (user == null) {
-        AuthGateScreen(
-            onAuthSuccess = {
-                manualOnlineCheck = isInternetAvailable(context)
-            }
-        )
-    } else {
-        val uid = user.uid
-        key(uid) {
-            val viewModel: HoroscopeViewModel = viewModel(
-                key = uid,
-                factory = viewModelFactory {
-                    initializer {
-                        val app = checkNotNull(this[APPLICATION_KEY]) {
-                            "APPLICATION_KEY missing from CreationExtras"
-                        }
-                        val databaseId = app.getString(R.string.firestore_database_id)
-                        val firestore = FirebaseFirestore.getInstance(databaseId)
-                        val cloudRepository = CloudHoroscopeRepository(firestore)
-                        val localDatabase = AppDatabase.getInstance(app)
-                        val api = JagannathaHoraApi.create()
-                        val localRepository = HoroscopeRepository(api, localDatabase.horoscopeDao())
-                        HoroscopeViewModel(
-                            repository = localRepository,
-                            cloudRepository = cloudRepository,
-                            currentUserId = uid,
-                            initialUserName = user.displayName
-                        )
-                    }
+    // Single persistent ViewModel across Guest <-> Authenticated <-> Guest transitions so
+    // birth details, calculated charts, and active screen state are NEVER lost on sign-in or sign-out.
+    val viewModel: HoroscopeViewModel = viewModel(
+        key = "av_hora_persistent_vm",
+        factory = viewModelFactory {
+            initializer {
+                val app = checkNotNull(this[APPLICATION_KEY]) {
+                    "APPLICATION_KEY missing from CreationExtras"
                 }
-            )
-
-            JagannathaHoraApp(
-                user = user,
-                viewModel = viewModel,
-                isDarkTheme = isDarkTheme,
-                onToggleTheme = onToggleTheme
-            )
+                val databaseId = app.getString(R.string.firestore_database_id)
+                val firestore = FirebaseFirestore.getInstance(databaseId)
+                val cloudRepository = CloudHoroscopeRepository(firestore)
+                val localDatabase = AppDatabase.getInstance(app)
+                val api = JagannathaHoraApi.create()
+                val localRepository = HoroscopeRepository(api, localDatabase.horoscopeDao())
+                HoroscopeViewModel(
+                    repository = localRepository,
+                    cloudRepository = cloudRepository,
+                    initialUserId = auth.currentUser?.uid,
+                    initialUserName = auth.currentUser?.displayName
+                )
+            }
         }
+    )
+
+    LaunchedEffect(currentUser) {
+        viewModel.onAuthUserUpdated(currentUser)
     }
+
+    JagannathaHoraApp(
+        user = currentUser,
+        viewModel = viewModel,
+        isDarkTheme = isDarkTheme,
+        onToggleTheme = onToggleTheme,
+        onRequestSignIn = { viewModel.openOptionalSignInDialog() },
+        onSignOutComplete = { viewModel.onUserSignedOut() }
+    )
 }
 
 private data class NavTabItem(
@@ -266,12 +264,21 @@ fun JagannathaHoraApp(
     viewModel: HoroscopeViewModel,
     isDarkTheme: Boolean,
     onToggleTheme: () -> Unit,
-    onRequestSignIn: () -> Unit = {}
+    onRequestSignIn: () -> Unit = {},
+    onSignOutComplete: () -> Unit = {}
 ) {
+    val context = LocalContext.current
+    val credentialManager = remember(context) { CredentialManager.create(context) }
+
     val formState by viewModel.formState.collectAsStateWithLifecycle()
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val authSessionState by viewModel.authSessionState.collectAsStateWithLifecycle()
+    val authDialogState by viewModel.authDialogState.collectAsStateWithLifecycle()
     val structuredReadingState by viewModel.structuredReadingState.collectAsStateWithLifecycle()
     val streamConsultationState by viewModel.streamConsultationState.collectAsStateWithLifecycle()
+    val selectedInterpretationTraditionId by viewModel.selectedInterpretationTraditionId.collectAsStateWithLifecycle()
+    val selectedInterpretationTopic by viewModel.selectedInterpretationTopic.collectAsStateWithLifecycle()
+    val evidenceInterpretationState by viewModel.evidenceInterpretationState.collectAsStateWithLifecycle()
     val aiPreferredLanguage by viewModel.aiPreferredLanguage.collectAsStateWithLifecycle()
     val currentDestination by viewModel.currentDestination.collectAsStateWithLifecycle()
     val chartStyle by viewModel.chartStyle.collectAsStateWithLifecycle()
@@ -297,19 +304,49 @@ fun JagannathaHoraApp(
     val requestedOpenBirthForm by viewModel.requestedOpenBirthForm.collectAsStateWithLifecycle()
     val requestedFocusedToolId by viewModel.requestedFocusedToolId.collectAsStateWithLifecycle()
     val requestedLifeInsightsSection by viewModel.requestedLifeInsightsSection.collectAsStateWithLifecycle()
+    val requestedCitationId by viewModel.requestedCitationId.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
     val coroutineScope = rememberCoroutineScope()
 
     val cloudChartsList = (cloudChartsState as? CloudChartsUiState.Success)?.charts.orEmpty()
-    val currentAiSummary = (structuredReadingState as? AiReadingUiState.Success)?.data?.toPlainSummary()
+    val currentAiSummary = (evidenceInterpretationState as? AiReadingUiState.Success)?.data?.executiveSummary
+        ?: (structuredReadingState as? AiReadingUiState.Success)?.data?.toPlainSummary()
         ?: (streamConsultationState as? AiReadingUiState.Success)?.data
 
     val hasCalculatedChart = uiState is HoroscopeUiState.Success
 
-    if (currentDestination != AppDestination.KUNDALI) {
+    // Contextual "Unlock AI Intelligence" modal — shown ONLY when a guest explicitly triggers
+    // an AI intelligence or Cloud Firestore feature (or when an active session expires).
+    UnlockAiSignInDialog(
+        dialogState = authDialogState,
+        sessionState = authSessionState,
+        onToggleAiConsent = viewModel::setAiDataConsent,
+        onContinueWithGoogle = {
+            viewModel.onContextualSignInStarted()
+            onGoogleSignInClicked(
+                context = context,
+                credentialManager = credentialManager,
+                onAuthSuccess = {
+                    viewModel.onContextualSignInSuccess(Firebase.auth.currentUser)
+                },
+                onAuthError = { message ->
+                    viewModel.onContextualSignInFailure(message)
+                },
+                scope = coroutineScope,
+                onAuthCancelled = {
+                    viewModel.onContextualSignInCancelled()
+                }
+            )
+        },
+        onConfirmConsentOnly = viewModel::confirmAiConsentAndResume,
+        onDismiss = viewModel::onContextualSignInCancelled
+    )
+
+    val defaultBackDestination = AppDestination.HOME
+    if (currentDestination != defaultBackDestination) {
         BackHandler {
-            viewModel.navigateTo(AppDestination.KUNDALI)
+            viewModel.navigateTo(defaultBackDestination)
         }
     }
 
@@ -320,107 +357,205 @@ fun JagannathaHoraApp(
         }
     }
 
+    val primaryNavDestinations = listOf(
+        AvHoraNavDestinationItem(
+            id = AppDestination.HOME.name,
+            label = stringResource(R.string.nav_dashboard),
+            sectionGroup = "Workspace",
+            selectedIcon = Icons.Filled.Dashboard,
+            unselectedIcon = Icons.Outlined.Dashboard,
+            testTag = "nav_tab_dashboard"
+        ),
+        AvHoraNavDestinationItem(
+            id = AppDestination.KUNDALI.name,
+            label = stringResource(R.string.nav_kundali),
+            sectionGroup = "Workspace",
+            selectedIcon = Icons.Filled.GridView,
+            unselectedIcon = Icons.Outlined.GridView,
+            testTag = "nav_tab_kundali"
+        ),
+        AvHoraNavDestinationItem(
+            id = AppDestination.LIFE_INSIGHTS.name,
+            label = stringResource(R.string.nav_life_insights),
+            sectionGroup = "Workspace",
+            selectedIcon = Icons.Filled.AutoAwesome,
+            unselectedIcon = Icons.Outlined.AutoAwesome,
+            testTag = "nav_tab_life_insights"
+        ),
+        AvHoraNavDestinationItem(
+            id = AppDestination.AI_JYOTISH.name,
+            label = stringResource(R.string.nav_ai),
+            sectionGroup = "Workspace",
+            selectedIcon = Icons.Filled.Translate,
+            unselectedIcon = Icons.Filled.Translate,
+            testTag = "nav_tab_ai"
+        )
+    )
+
+    val secondaryNavDestinations = listOf(
+        AvHoraNavDestinationItem(
+            id = AppDestination.GRAHAS.name,
+            label = stringResource(R.string.nav_grahas),
+            sectionGroup = "Research Archives",
+            selectedIcon = Icons.Filled.DataObject,
+            unselectedIcon = Icons.Outlined.DataObject,
+            testTag = "nav_tab_grahas"
+        ),
+        AvHoraNavDestinationItem(
+            id = AppDestination.VARGA_CHARTS.name,
+            label = stringResource(R.string.nav_charts),
+            sectionGroup = "Research Archives",
+            selectedIcon = Icons.AutoMirrored.Filled.MenuBook,
+            unselectedIcon = Icons.AutoMirrored.Outlined.MenuBook,
+            testTag = "nav_tab_vargas"
+        ),
+        AvHoraNavDestinationItem(
+            id = AppDestination.PRECISION_LAB.name,
+            label = stringResource(R.string.nav_precision_lab),
+            sectionGroup = "Research Archives",
+            selectedIcon = Icons.Filled.BarChart,
+            unselectedIcon = Icons.Outlined.BarChart,
+            testTag = "nav_tab_precision_lab"
+        ),
+        AvHoraNavDestinationItem(
+            id = AppDestination.REPORTS.name,
+            label = stringResource(R.string.nav_reports),
+            sectionGroup = "Research Archives",
+            selectedIcon = Icons.Filled.Description,
+            unselectedIcon = Icons.Filled.Description,
+            testTag = "nav_tab_reports"
+        ),
+        AvHoraNavDestinationItem(
+            id = AppDestination.DATA_COVERAGE.name,
+            label = stringResource(R.string.nav_data_coverage),
+            sectionGroup = "Research Archives",
+            selectedIcon = Icons.Filled.FactCheck,
+            unselectedIcon = Icons.Outlined.FactCheck,
+            testTag = "nav_tab_data_coverage"
+        ),
+        AvHoraNavDestinationItem(
+            id = AppDestination.TRADITIONS.name,
+            label = stringResource(R.string.nav_traditions),
+            sectionGroup = "Research Archives",
+            selectedIcon = Icons.Filled.AccountBalance,
+            unselectedIcon = Icons.Outlined.AccountBalance,
+            testTag = "nav_tab_traditions"
+        ),
+        AvHoraNavDestinationItem(
+            id = AppDestination.CLASSICAL_LIBRARY.name,
+            label = stringResource(R.string.nav_classical_library),
+            sectionGroup = "Research Archives",
+            selectedIcon = Icons.Filled.LocalLibrary,
+            unselectedIcon = Icons.Outlined.LocalLibrary,
+            testTag = "nav_tab_classical_library"
+        ),
+        AvHoraNavDestinationItem(
+            id = AppDestination.SAVED.name,
+            label = stringResource(R.string.nav_saved),
+            sectionGroup = "Research Archives",
+            selectedIcon = Icons.Filled.Bookmarks,
+            unselectedIcon = Icons.Outlined.Bookmarks,
+            testTag = "nav_tab_saved"
+        )
+    )
+
     CompositionLocalProvider(LocalTerminologyMode provides terminologyMode) {
-        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-            val isExpandedScreen = maxWidth >= 640.dp
+        val activeNavId = when (currentDestination) {
+            AppDestination.TIME_MACHINE, AppDestination.API_EXPLORER -> AppDestination.LIFE_INSIGHTS.name
+            else -> currentDestination.name
+        }
 
-            CosmicStarfieldNebulaBackground(
-                isDarkTheme = isDarkTheme,
-                modifier = Modifier.matchParentSize()
-            )
-
-            Scaffold(
-                containerColor = Color.Transparent,
-                contentWindowInsets = WindowInsets.safeDrawing,
-                snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
-                topBar = {
-                    val activeProfile = birthProfiles.firstOrNull { it.id == activeProfileId }
-                    val activeProfileSummary = if (!hasCalculatedChart) {
-                        "Birth Chart Calculator Engine"
-                    } else {
-                        activeProfile?.let { "${it.relationshipTag}: ${it.name} (${it.place})" }
-                            ?: "${formState.name.ifBlank { user?.displayName ?: "My Chart" }} • ${formState.place}"
-                    }
-                    CelestialTopHeader(
-                        user = user,
-                        isDarkTheme = isDarkTheme,
-                        terminologyMode = terminologyMode,
-                        onCycleTerminologyMode = viewModel::cycleTerminologyMode,
-                        chartStyle = chartStyle,
-                        onChartStyleChange = viewModel::setChartStyle,
-                        activeProfileSummary = activeProfileSummary,
-                        birthProfiles = birthProfiles,
-                        onLoadBirthProfile = viewModel::loadBirthProfileOffline,
-                        onSelectCityPreset = viewModel::applyCityPreset,
-                        onOpenSavedProfiles = { viewModel.navigateTo(AppDestination.SAVED) },
-                        onOpenChakraLab = { viewModel.navigateTo(AppDestination.PRECISION_LAB) },
-                        onOpenReports = { viewModel.navigateTo(AppDestination.REPORTS) },
-                        hasCalculatedChart = hasCalculatedChart,
-                        onToggleTheme = onToggleTheme,
-                        onSignInClick = onRequestSignIn
-                    )
-                },
-                bottomBar = {
-                    if (!isExpandedScreen && hasCalculatedChart) {
-                        NavigationBar(
-                            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
-                            tonalElevation = 8.dp
-                        ) {
-                            NAV_ITEMS.forEach { item ->
-                                val selected = currentDestination == item.destination
-                                NavigationBarItem(
-                                    selected = selected,
-                                    onClick = { viewModel.navigateTo(item.destination) },
-                                    icon = {
-                                        Icon(
-                                            imageVector = if (selected) item.selectedIcon else item.unselectedIcon,
-                                            contentDescription = stringResource(item.labelRes)
-                                        )
-                                    },
-                                    label = { Text(stringResource(item.labelRes)) },
-                                    modifier = Modifier.testTag(item.testTag)
-                                )
-                            }
-                        }
-                    }
+        AvHoraAdaptiveScaffold(
+            brandTitle = stringResource(R.string.app_name),
+            brandSubtitle = stringResource(R.string.app_subtitle),
+            primaryDestinations = primaryNavDestinations,
+            secondaryDestinations = secondaryNavDestinations,
+            activeDestinationId = activeNavId,
+            onSelectDestination = { destId ->
+                runCatching { AppDestination.valueOf(destId) }.getOrNull()?.let { viewModel.navigateTo(it) }
+            },
+            showNavigation = true,
+            isDarkTheme = isDarkTheme,
+            onToggleTheme = onToggleTheme,
+            terminologyLabel = terminologyMode.shortChipLabel,
+            onCycleTerminology = viewModel::cycleTerminologyMode,
+            snackbarHostState = snackbarHostState,
+            backgroundLayer = {
+                CosmicStarfieldNebulaBackground(
+                    isDarkTheme = isDarkTheme,
+                    modifier = Modifier.fillMaxSize()
+                )
+            },
+            topBar = { viewport ->
+                val activeProfile = birthProfiles.firstOrNull { it.id == activeProfileId }
+                val activeProfileSummary = if (!hasCalculatedChart) {
+                    "AV-HORA Research Workspace"
+                } else {
+                    activeProfile?.let { "${it.relationshipTag}: ${it.name} (${it.place})" }
+                        ?: "${formState.name.ifBlank { user?.displayName ?: "My Chart" }} • ${formState.place}"
                 }
-            ) { innerPadding ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(innerPadding)
-                ) {
-                    if (isExpandedScreen && hasCalculatedChart) {
-                        NavigationRail(
-                            containerColor = MaterialTheme.colorScheme.surface,
-                            modifier = Modifier.fillMaxHeight()
-                        ) {
-                            NAV_ITEMS.forEach { item ->
-                                val selected = currentDestination == item.destination
-                                NavigationRailItem(
-                                    selected = selected,
-                                    onClick = { viewModel.navigateTo(item.destination) },
-                                    icon = {
-                                        Icon(
-                                            imageVector = if (selected) item.selectedIcon else item.unselectedIcon,
-                                            contentDescription = stringResource(item.labelRes)
-                                        )
-                                    },
-                                    label = { Text(stringResource(item.labelRes)) },
-                                    modifier = Modifier.testTag(item.testTag)
+                CelestialTopHeader(
+                    user = user,
+                    isDarkTheme = isDarkTheme,
+                    terminologyMode = terminologyMode,
+                    onCycleTerminologyMode = viewModel::cycleTerminologyMode,
+                    chartStyle = chartStyle,
+                    onChartStyleChange = viewModel::setChartStyle,
+                    activeProfileSummary = activeProfileSummary,
+                    birthProfiles = birthProfiles,
+                    onLoadBirthProfile = viewModel::loadBirthProfileOffline,
+                    onSelectCityPreset = viewModel::applyCityPreset,
+                    onOpenSavedProfiles = { viewModel.navigateTo(AppDestination.SAVED) },
+                    onOpenChakraLab = { viewModel.navigateTo(AppDestination.PRECISION_LAB) },
+                    onOpenReports = { viewModel.navigateTo(AppDestination.REPORTS) },
+                    hasCalculatedChart = hasCalculatedChart,
+                    onToggleTheme = onToggleTheme,
+                    onSignInClick = onRequestSignIn,
+                    onSignOutComplete = onSignOutComplete,
+                    viewport = viewport
+                )
+            }
+        ) { _ ->
+            val effectiveDestination = if (!hasCalculatedChart &&
+                currentDestination != AppDestination.HOME &&
+                currentDestination != AppDestination.KUNDALI &&
+                currentDestination != AppDestination.SAVED &&
+                currentDestination != AppDestination.CLASSICAL_LIBRARY
+            ) {
+                AppDestination.KUNDALI
+            } else {
+                currentDestination
+            }
+            when (effectiveDestination) {
+                            AppDestination.HOME -> {
+                                val activeProfile = birthProfiles.firstOrNull { it.id == activeProfileId }
+                                AvHoraDashboardScreen(
+                                    uiState = uiState,
+                                    formState = formState,
+                                    activeProfile = activeProfile,
+                                    savedProfileCount = birthProfiles.size,
+                                    cloudChartCount = cloudChartsList.size,
+                                    chartStyle = chartStyle,
+                                    selectedRasiNumber = selectedRasiNumber,
+                                    terminologyMode = terminologyMode,
+                                    onChartStyleChange = viewModel::setChartStyle,
+                                    onSelectRasi = viewModel::selectRasiNumber,
+                                    onSaveChart = { viewModel.saveCurrentHoroscope() },
+                                    onOpenBirthForm = viewModel::navigateToNewChartForm,
+                                    onOpenKundaliWorkspace = { viewModel.navigateTo(AppDestination.KUNDALI) },
+                                    onOpenGrahas = { viewModel.navigateTo(AppDestination.GRAHAS) },
+                                    onOpenVargaCharts = { viewModel.navigateTo(AppDestination.VARGA_CHARTS) },
+                                    onOpenPrecisionLab = { viewModel.navigateTo(AppDestination.PRECISION_LAB) },
+                                    onOpenReports = { viewModel.navigateTo(AppDestination.REPORTS) },
+                                    onOpenSavedProfiles = { viewModel.navigateTo(AppDestination.SAVED) },
+                                    onOpenLifeInsightsSection = viewModel::navigateToLifeInsightsSection,
+                                    onOpenDataCoverage = { viewModel.navigateTo(AppDestination.DATA_COVERAGE) },
+                                    onOpenTraditionsWorkspace = { viewModel.navigateTo(AppDestination.TRADITIONS) },
+                                    onOpenClassicalLibrary = { viewModel.openClassicalCitation(null) }
                                 )
                             }
-                        }
-                    }
 
-                    Box(modifier = Modifier.weight(1f)) {
-                        val effectiveDestination = if (!hasCalculatedChart && currentDestination != AppDestination.SAVED) {
-                            AppDestination.KUNDALI
-                        } else {
-                            currentDestination
-                        }
-                        when (effectiveDestination) {
-                            AppDestination.HOME, AppDestination.KUNDALI -> {
+                            AppDestination.KUNDALI -> {
                                 KundaliScreen(
                                     formState = formState,
                                     uiState = uiState,
@@ -559,19 +694,30 @@ fun JagannathaHoraApp(
                             }
 
                             AppDestination.GRAHAS -> {
-                                GrahasScreen(uiState = uiState)
+                                GrahasScreen(
+                                    uiState = uiState,
+                                    onOpenDataCoverage = { viewModel.navigateTo(AppDestination.DATA_COVERAGE) }
+                                )
                             }
 
                             AppDestination.AI_JYOTISH -> {
-                                AiJyotishScreen(
+                                AvHoraInterpretationWorkspaceScreen(
                                     horoscopeUiState = uiState,
+                                    selectedTraditionId = selectedInterpretationTraditionId,
+                                    onSelectTraditionId = viewModel::setInterpretationTraditionId,
+                                    selectedTopic = selectedInterpretationTopic,
+                                    onSelectTopic = viewModel::setInterpretationTopic,
                                     selectedLanguage = aiPreferredLanguage,
                                     onSelectLanguage = viewModel::setAiPreferredLanguage,
-                                    structuredReadingState = structuredReadingState,
+                                    evidenceReportState = evidenceInterpretationState,
+                                    onRunEvidenceInterpretation = viewModel::runEvidenceBasedInterpretation,
                                     streamConsultationState = streamConsultationState,
-                                    onGenerateStructuredReading = viewModel::generateStructuredJyotishReading,
                                     onAskCustomQuestion = viewModel::askJyotishQuestionStream,
-                                    onSaveChartWithAiToCloud = { viewModel.saveCurrentHoroscope() }
+                                    onSaveChartWithAiToCloud = { viewModel.requestCloudSyncCurrentHoroscope() },
+                                    onOpenBirthForm = viewModel::navigateToNewChartForm,
+                                    onOpenCitationInLibrary = viewModel::openClassicalCitation,
+                                    onOpenClassicalLibrary = { viewModel.openClassicalCitation(null) },
+                                    isAuthenticated = authSessionState is AuthSessionState.Authenticated
                                 )
                             }
 
@@ -595,6 +741,44 @@ fun JagannathaHoraApp(
                                             snackbarHostState.showSnackbar(msg)
                                         }
                                     }
+                                )
+                            }
+
+                            AppDestination.DATA_COVERAGE -> {
+                                AvHoraDataCoverageScreen(
+                                    uiState = uiState,
+                                    onOpenBirthForm = viewModel::navigateToNewChartForm,
+                                    onNavigateToTarget = { target ->
+                                        when (target) {
+                                            RegistryDestinationTarget.DASHBOARD -> viewModel.navigateTo(AppDestination.HOME)
+                                            RegistryDestinationTarget.KUNDALI_FORM -> viewModel.navigateToNewChartForm()
+                                            RegistryDestinationTarget.KUNDALI_WORKSPACE -> viewModel.navigateTo(AppDestination.KUNDALI)
+                                            RegistryDestinationTarget.GRAHAS_EPHEMERIS -> viewModel.navigateTo(AppDestination.GRAHAS)
+                                            RegistryDestinationTarget.VARGA_ATLAS -> viewModel.navigateTo(AppDestination.VARGA_CHARTS)
+                                            RegistryDestinationTarget.PRECISION_LAB -> viewModel.navigateTo(AppDestination.PRECISION_LAB)
+                                            RegistryDestinationTarget.LIFE_INSIGHTS_PLANETS -> viewModel.navigateToLifeInsightsSection("PLANETS_HOUSES")
+                                            RegistryDestinationTarget.LIFE_INSIGHTS_YOGAS -> viewModel.navigateToLifeInsightsSection("YOGAS_RULES")
+                                            RegistryDestinationTarget.LIFE_INSIGHTS_TIMELINE -> viewModel.navigateToLifeInsightsSection("TIME_STUDIO")
+                                            RegistryDestinationTarget.LIFE_INSIGHTS_SHASTRA -> viewModel.navigateToLifeInsightsSection("SHASTRA_LIBRARY")
+                                            RegistryDestinationTarget.REPORTS_EXPORT -> viewModel.navigateTo(AppDestination.REPORTS)
+                                            RegistryDestinationTarget.DATA_COVERAGE -> viewModel.navigateTo(AppDestination.DATA_COVERAGE)
+                                        }
+                                    }
+                                )
+                            }
+
+                            AppDestination.TRADITIONS -> {
+                                AvHoraTraditionWorkspaceScreen(
+                                    uiState = uiState,
+                                    onOpenBirthForm = viewModel::navigateToNewChartForm
+                                )
+                            }
+
+                            AppDestination.CLASSICAL_LIBRARY -> {
+                                AvHoraClassicalLibraryScreen(
+                                    horoscopeUiState = uiState,
+                                    requestedCitationId = requestedCitationId,
+                                    onConsumeRequestedCitationId = viewModel::consumeRequestedCitationId
                                 )
                             }
 
@@ -634,12 +818,14 @@ fun JagannathaHoraApp(
                                     isDarkTheme = isDarkTheme,
                                     onToggleTheme = onToggleTheme,
                                     terminologyMode = terminologyMode,
-                                    onSetTerminologyMode = viewModel::setTerminologyMode
+                                    onSetTerminologyMode = viewModel::setTerminologyMode,
+                                    onRequestCloudSignIn = {
+                                        viewModel.openOptionalSignInDialog(
+                                            ProtectedFeatureAction.EnableCloudAccountSync
+                                        )
+                                    }
                                 )
                             }
-                        }
-                    }
-                }
             }
         }
     }
@@ -662,28 +848,15 @@ private fun CelestialTopHeader(
     onOpenReports: () -> Unit = {},
     hasCalculatedChart: Boolean = false,
     onToggleTheme: () -> Unit,
-    onSignInClick: () -> Unit = {}
+    onSignInClick: () -> Unit = {},
+    onSignOutComplete: () -> Unit = {},
+    viewport: AvHoraViewportClass = AvHoraViewportClass.MOBILE
 ) {
     var showProfileDropdown by remember { mutableStateOf(false) }
+    val c = AvHoraTheme.colors
 
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(
-                Brush.horizontalGradient(
-                    colors = listOf(
-                        MaterialTheme.colorScheme.surface,
-                        MaterialTheme.colorScheme.surfaceVariant,
-                        MaterialTheme.colorScheme.surface
-                    )
-                )
-            )
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .statusBarsPadding()
-        ) {
+    AvHoraEditorialHeaderContainer {
+        Box(modifier = Modifier.fillMaxWidth()) {
             CelestialBannerCanvas(
                 modifier = Modifier.matchParentSize()
             )
@@ -691,7 +864,10 @@ private fun CelestialTopHeader(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                    .padding(
+                        horizontal = if (viewport == AvHoraViewportClass.MOBILE) 14.dp else 24.dp,
+                        vertical = 8.dp
+                    ),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Row(
@@ -704,28 +880,23 @@ private fun CelestialTopHeader(
                         modifier = Modifier.weight(1f)
                     ) {
                         Surface(
-                            color = MaterialTheme.colorScheme.primaryContainer,
-                            shape = RoundedCornerShape(13.dp),
+                            color = c.goldContainer,
+                            shape = AvHoraTheme.radius.buttonShape,
                             modifier = Modifier
                                 .size(38.dp)
                                 .border(
-                                    width = 1.5.dp,
-                                    brush = Brush.linearGradient(
-                                        colors = listOf(
-                                            MaterialTheme.colorScheme.primary,
-                                            MaterialTheme.colorScheme.secondary
-                                        )
-                                    ),
-                                    shape = RoundedCornerShape(13.dp)
+                                    width = AvHoraTheme.borders.standard,
+                                    color = c.borderAccent,
+                                    shape = AvHoraTheme.radius.buttonShape
                                 )
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Text(
                                     text = "☉",
-                                    fontFamily = SpaceGroteskFontFamily,
-                                    fontSize = 19.sp,
+                                    fontFamily = EditorialSerifFontFamily,
+                                    fontSize = 20.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                    color = c.gold
                                 )
                             }
                         }
@@ -735,21 +906,16 @@ private fun CelestialTopHeader(
                         ) {
                             Text(
                                 text = stringResource(R.string.app_name),
-                                fontFamily = SpaceGroteskFontFamily,
-                                fontSize = 18.sp,
+                                style = AvHoraTheme.typography.editorialSubheading,
                                 fontWeight = FontWeight.Bold,
-                                letterSpacing = (-0.3).sp,
-                                color = MaterialTheme.colorScheme.onSurface,
+                                color = c.inkPrimary,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
                                 text = stringResource(R.string.app_subtitle),
-                                fontFamily = PlusJakartaFontFamily,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                letterSpacing = 0.2.sp,
-                                color = MaterialTheme.colorScheme.primary,
+                                style = AvHoraTheme.typography.caption,
+                                color = c.bronze,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -800,7 +966,7 @@ private fun CelestialTopHeader(
 
                         UserAccountChip(
                             user = user,
-                            onSignOutComplete = {},
+                            onSignOutComplete = onSignOutComplete,
                             onSignInClick = onSignInClick
                         )
                         IconButton(
@@ -1018,7 +1184,5 @@ private fun CelestialTopHeader(
                 }
             }
         }
-
-        HorizontalDivider(color = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f), thickness = 1.dp)
     }
 }

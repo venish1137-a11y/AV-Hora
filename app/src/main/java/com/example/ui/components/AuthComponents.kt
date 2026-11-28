@@ -67,6 +67,7 @@ import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
 import com.example.R
+import com.example.data.auth.SessionValidationResult
 import com.example.ui.theme.PlusJakartaFontFamily
 import com.example.ui.theme.SpaceGroteskFontFamily
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
@@ -75,6 +76,8 @@ import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential.Companion.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.FirebaseAuthInvalidCredentialsException
+import com.google.firebase.auth.FirebaseAuthInvalidUserException
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.auth.auth
@@ -156,6 +159,56 @@ internal fun FirebaseAuth.authStateFlow(): Flow<FirebaseUser?> = callbackFlow {
     }
     addAuthStateListener(listener)
     awaitClose { removeAuthStateListener(listener) }
+}
+
+/**
+ * Validates the active Firebase Auth session against the live provider token rather than
+ * trusting cached UI state alone. Detects expired or revoked sessions so AV-HORA can
+ * surface AUTHENTICATION_ERROR and offer re-authentication without erasing guest data.
+ */
+suspend fun validateFirebaseUserSession(user: FirebaseUser?): SessionValidationResult {
+    if (user == null || user.uid.isBlank()) {
+        return SessionValidationResult.Unauthenticated
+    }
+    return try {
+        val tokenResult = user.getIdToken(false).await()
+        val token = tokenResult?.token
+        if (token.isNullOrBlank()) {
+            SessionValidationResult.Expired(
+                reason = "Your session token is unavailable or has expired. Please sign in again to continue."
+            )
+        } else {
+            SessionValidationResult.Valid(
+                userId = user.uid,
+                displayName = user.displayName,
+                email = user.email
+            )
+        }
+    } catch (e: FirebaseAuthInvalidUserException) {
+        Log.w(AUTH_TAG, "Firebase user session invalid/revoked: ${e.message}", e)
+        SessionValidationResult.Expired(
+            reason = "Your session has expired or been revoked. Sign in again to resume AI and cloud features."
+        )
+    } catch (e: FirebaseAuthInvalidCredentialsException) {
+        Log.w(AUTH_TAG, "Firebase session credentials expired: ${e.message}", e)
+        SessionValidationResult.Expired(
+            reason = "Your authentication session expired. Please sign in again."
+        )
+    } catch (e: Exception) {
+        Log.w(AUTH_TAG, "Session validation error: ${e.message}", e)
+        val msg = e.localizedMessage?.lowercase().orEmpty()
+        if (msg.contains("expired") || msg.contains("revoked") || msg.contains("token") || msg.contains("invalid")) {
+            SessionValidationResult.Expired(
+                reason = "Your session could not be verified (${e.localizedMessage ?: "expired"}). Please sign in again."
+            )
+        } else {
+            // Preserve valid active user if only offline during local token check,
+            // while token refresh errors fail safely
+            SessionValidationResult.Expired(
+                reason = e.localizedMessage ?: "Unable to verify your sign-in session. Please retry."
+            )
+        }
+    }
 }
 
 fun attemptAutoSignIn(
@@ -696,35 +749,35 @@ fun UserAccountChip(
         }
     } else {
         Surface(
-            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.9f),
+            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.82f),
             shape = RoundedCornerShape(50),
             modifier = modifier
                 .border(
                     width = 1.dp,
-                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.7f),
+                    color = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f),
                     shape = RoundedCornerShape(50)
                 )
                 .clickable(onClick = onSignInClick)
-                .testTag("header_sign_in_button")
+                .testTag("header_guest_account_button")
         ) {
             Row(
-                modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
                 Icon(
                     imageVector = Icons.Default.AccountCircle,
-                    contentDescription = "Sign In",
-                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                    contentDescription = "Guest mode — tap for optional sign-in",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(15.dp)
                 )
                 Text(
-                    text = "Sign In",
+                    text = "Guest",
                     fontFamily = SpaceGroteskFontFamily,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium,
                     letterSpacing = (-0.1).sp,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1
                 )
             }

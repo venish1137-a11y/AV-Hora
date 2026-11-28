@@ -332,26 +332,17 @@ object HoroscopeResponseParser {
             .mapIndexed { index, graha -> graha.id to (karakaLabels.getOrNull(index) ?: "") }
             .toMap()
 
-        val sunLon = extractedPlanets["sun"]?.fullLongitude
-
         for (id in orderedIds) {
             if (id == "lagna") continue
             val g = extractedPlanets[id] ?: continue
             val houseFromLagna = ((g.rasi.number - lagnaRasi.number).mod(12)) + 1
             val karaka = g.karaka.ifBlank { computedKarakas[id] ?: "" }
-            val isCombust = if (g.isCombust) {
-                true
-            } else if (sunLon != null && g.fullLongitude != null && id in setOf("mars", "mercury", "jupiter", "venus", "saturn")) {
-                val diff = abs((g.fullLongitude - sunLon + 180.0).mod(360.0) - 180.0)
-                diff < 8.5
-            } else {
-                false
-            }
+            // Preserve the raw API combustion flag verbatim so multi-source discrepancy audits
+            // in AstrologyDataRegistry can detect conflicts against classical angular separation.
             finalGrahas.add(
                 g.copy(
                     house = if (g.house in 1..12) g.house else houseFromLagna,
-                    karaka = karaka,
-                    isCombust = isCombust
+                    karaka = karaka
                 )
             )
         }
@@ -956,11 +947,7 @@ object HoroscopeResponseParser {
     }
 
     private fun computeHarmonicVargaRasi(fullLongitude: Double, divisor: Int): RasiInfo {
-        val norm = fullLongitude.mod(360.0)
-        val span = 30.0 / divisor
-        val totalParts = floor(norm / span).toInt()
-        val rasiNum = (totalParts.mod(12)) + 1
-        return RasiInfo.fromNumber(rasiNum)
+        return com.example.data.model.ParashariVargaCalculator.computeVargaRasi(fullLongitude, divisor)
     }
 
     private fun extractStructuredJagannathaPlanets(

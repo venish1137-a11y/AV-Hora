@@ -14,8 +14,13 @@ data class HoroscopeRequest(
     @param:Json(name = "place") val place: String = "Bengaluru"
 ) {
     fun toCurlCommand(endpointUrl: String): String {
+        val safePlace = place
+            .replace("\\", "\\\\")
+            .replace("\"", "\\\"")
+            .replace("'", "'\\''")
+        val safeUrl = endpointUrl.replace("\"", "\\\"")
         return """
-            curl -X POST "$endpointUrl" \
+            curl -X POST "$safeUrl" \
               -H "Content-Type: application/json" \
               -d '{
                 "date": "$date",
@@ -23,7 +28,7 @@ data class HoroscopeRequest(
                 "latitude": $latitude,
                 "longitude": $longitude,
                 "timezone": $timezone,
-                "place": "${place.replace("\"", "\\\"")}"
+                "place": "$safePlace"
               }'
         """.trimIndent()
     }

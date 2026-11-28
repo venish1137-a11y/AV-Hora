@@ -183,13 +183,24 @@ class HoroscopeRepository(
             }
         }
 
-        // Offline Fallback: Check Room BirthChartProfileEntity or SavedHoroscopeEntity cache
+        // Never substitute an offline cached chart when the server explicitly rejected the request (4xx)
+        val lastStatus = lastError?.statusCode
+        if (lastStatus != null && lastStatus in 400..499) {
+            return@withContext lastError ?: HoroscopeCallResult.Error("Client request rejected (HTTP $lastStatus).")
+        }
+
+        // Offline Fallback: Only match cached Room records with identical date, time, place, coordinates, and timezone
         val matchingProfile = dao.findMatchingBirthProfile(
             date = request.date,
             time = request.time,
             place = request.place
         )
-        if (matchingProfile != null && matchingProfile.cachedRawJson.isNotBlank()) {
+        if (matchingProfile != null &&
+            matchingProfile.cachedRawJson.isNotBlank() &&
+            kotlin.math.abs(matchingProfile.latitude - request.latitude) <= 0.001 &&
+            kotlin.math.abs(matchingProfile.longitude - request.longitude) <= 0.001 &&
+            kotlin.math.abs(matchingProfile.timezone - request.timezone) <= 0.001
+        ) {
             val cachedParsed = parseBirthProfileOffline(matchingProfile)
             if (cachedParsed != null) {
                 return@withContext HoroscopeCallResult.Success(cachedParsed, isFromOfflineCache = true)
@@ -201,14 +212,19 @@ class HoroscopeRepository(
             time = request.time,
             place = request.place
         )
-        if (matchingSaved != null && matchingSaved.rawJsonResponse.isNotBlank()) {
+        if (matchingSaved != null &&
+            matchingSaved.rawJsonResponse.isNotBlank() &&
+            kotlin.math.abs(matchingSaved.latitude - request.latitude) <= 0.001 &&
+            kotlin.math.abs(matchingSaved.longitude - request.longitude) <= 0.001 &&
+            kotlin.math.abs(matchingSaved.timezone - request.timezone) <= 0.001
+        ) {
             val cachedParsed = runCatching { parseSavedEntity(matchingSaved) }.getOrNull()
             if (cachedParsed != null) {
                 return@withContext HoroscopeCallResult.Success(cachedParsed, isFromOfflineCache = true)
             }
         }
 
-        lastError ?: HoroscopeCallResult.Error("Unable to reach Jagannatha Hora API and no offline Room cache found.")
+        lastError ?: HoroscopeCallResult.Error("Unable to reach Jagannatha Hora API and no exact matching offline Room cache found.")
     }
 
     private suspend fun autoSyncProfileWithParsedChart(

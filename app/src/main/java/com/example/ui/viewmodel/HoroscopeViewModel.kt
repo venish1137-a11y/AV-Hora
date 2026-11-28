@@ -39,22 +39,41 @@ import com.example.data.model.SpecialistPhaseThreeEngine
 import com.example.data.model.SpecialistPhaseTwoEngine
 import com.example.data.model.TerminologyMode
 import com.example.data.model.VedicShastraEngine
+import com.example.data.auth.AuthDialogState
+import com.example.data.auth.AuthSessionState
+import com.example.data.auth.AvHoraAuthGateCoordinator
+import com.example.data.auth.ProtectedFeatureAction
+import com.example.data.auth.ProtectedGateDecision
+import com.example.data.interpretation.EvidenceAiInterpretationEngine
+import com.example.data.interpretation.EvidenceInterpretationReport
+import com.example.data.interpretation.EvidencePipelineBuilder
+import com.example.data.interpretation.InterpretationTopic
 import com.example.data.network.JagannathaHoraApi
 import com.example.data.repository.CloudHoroscopeRecord
 import com.example.data.repository.CloudHoroscopeRepository
 import com.example.data.repository.HoroscopeCallResult
 import com.example.data.repository.HoroscopeRepository
+import com.example.data.tradition.VedicJyotishAdapter
+import com.example.data.validation.BirthDataValidator
+import com.example.data.validation.BirthValidationResult
+import com.example.ui.components.validateFirebaseUserSession
 import com.google.firebase.Firebase
 import com.google.firebase.ai.ai
 import com.google.firebase.ai.type.Schema
 import com.google.firebase.ai.type.generationConfig
+import com.google.firebase.auth.FirebaseUser
+import com.google.firebase.auth.auth
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -100,6 +119,9 @@ enum class AppDestination {
     GRAHAS,
     AI_JYOTISH,
     REPORTS,
+    DATA_COVERAGE,
+    TRADITIONS,
+    CLASSICAL_LIBRARY,
     API_EXPLORER,
     SAVED
 }
@@ -229,6 +251,7 @@ sealed interface AiReadingUiState<out T> {
 }
 
 sealed interface CloudChartsUiState {
+    data object Guest : CloudChartsUiState
     data object Loading : CloudChartsUiState
     data class Success(val charts: List<CloudHoroscopeRecord>) : CloudChartsUiState
     data class Error(val message: String) : CloudChartsUiState
@@ -259,53 +282,47 @@ data class FormInputState(
     val place: String = "Bengaluru",
     val validationError: String? = null
 ) {
-    fun toRequestOrNull(): HoroscopeRequest? {
-        val lat = latitude.trim().toDoubleOrNull() ?: return null
-        val lon = longitude.trim().toDoubleOrNull() ?: return null
-        val tz = timezone.trim().toDoubleOrNull() ?: return null
-        if (lat !in -90.0..90.0 || lon !in -180.0..180.0 || tz !in -14.0..14.0) return null
-        if (date.isBlank() || time.isBlank() || place.isBlank()) return null
-        return HoroscopeRequest(
-            date = date.trim(),
-            time = normalizeTimeString(time.trim()),
-            latitude = lat,
-            longitude = lon,
-            timezone = tz,
-            place = place.trim()
+    fun validateForm(): BirthValidationResult {
+        return BirthDataValidator.validate(
+            date = date,
+            time = time,
+            latitude = latitude,
+            longitude = longitude,
+            timezone = timezone,
+            place = place
         )
+    }
+
+    fun toRequestOrNull(): HoroscopeRequest? {
+        return (validateForm() as? BirthValidationResult.Valid)?.request
     }
 
     fun toPreviewRequest(): HoroscopeRequest {
+        (validateForm() as? BirthValidationResult.Valid)?.request?.let { return it }
         return HoroscopeRequest(
             date = date.trim().ifBlank { "1990-01-01" },
-            time = normalizeTimeString(time.trim().ifBlank { "06:30:00" }),
-            latitude = latitude.trim().toDoubleOrNull() ?: 12.9716,
-            longitude = longitude.trim().toDoubleOrNull() ?: 77.5946,
-            timezone = timezone.trim().toDoubleOrNull() ?: 5.5,
+            time = time.trim().ifBlank { "06:30:00" },
+            latitude = latitude.trim().toDoubleOrNull()?.takeIf { it.isFinite() && it in -90.0..90.0 } ?: 12.9716,
+            longitude = longitude.trim().toDoubleOrNull()?.takeIf { it.isFinite() && it in -180.0..180.0 } ?: 77.5946,
+            timezone = timezone.trim().toDoubleOrNull()?.takeIf { it.isFinite() && it in -12.0..14.0 } ?: 5.5,
             place = place.trim().ifBlank { "Bengaluru" }
         )
-    }
-
-    private fun normalizeTimeString(raw: String): String {
-        val parts = raw.split(":")
-        return when (parts.size) {
-            2 -> "%02d:%02d:00".format(parts[0].toIntOrNull() ?: 0, parts[1].toIntOrNull() ?: 0)
-            3 -> "%02d:%02d:%02d".format(
-                parts[0].toIntOrNull() ?: 0,
-                parts[1].toIntOrNull() ?: 0,
-                parts[2].toIntOrNull() ?: 0
-            )
-            else -> raw
-        }
     }
 }
 
 class HoroscopeViewModel(
     private val repository: HoroscopeRepository,
     private val cloudRepository: CloudHoroscopeRepository,
-    private val currentUserId: String? = null,
+    private val initialUserId: String? = null,
     private val initialUserName: String? = null
 ) : ViewModel() {
+
+    private val authGate = AvHoraAuthGateCoordinator(
+        sessionValidator = { validateFirebaseUserSession(Firebase.auth.currentUser) }
+    )
+
+    val authSessionState: StateFlow<AuthSessionState> = authGate.sessionState
+    val authDialogState: StateFlow<AuthDialogState> = authGate.dialogState
 
     private val jyotishReadingSchema = Schema.obj(
         properties = mapOf(
@@ -343,6 +360,16 @@ class HoroscopeViewModel(
         )
     }
 
+    private val evidenceInterpretationAiModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = "gemini-3.8-flash",
+            generationConfig = generationConfig {
+                responseMimeType = "application/json"
+                responseSchema = EvidenceAiInterpretationEngine.buildResponseSchema()
+            }
+        )
+    }
+
     private val _formState = MutableStateFlow(
         FormInputState(name = initialUserName?.takeIf { it.isNotBlank() } ?: "")
     )
@@ -361,6 +388,33 @@ class HoroscopeViewModel(
     val streamConsultationState: StateFlow<AiReadingUiState<String>> =
         _streamConsultationState.asStateFlow()
 
+    private val _selectedInterpretationTraditionId = MutableStateFlow(VedicJyotishAdapter.id)
+    val selectedInterpretationTraditionId: StateFlow<String> =
+        _selectedInterpretationTraditionId.asStateFlow()
+
+    private val _selectedInterpretationTopic = MutableStateFlow(InterpretationTopic.GENERAL_NATIVITY)
+    val selectedInterpretationTopic: StateFlow<InterpretationTopic> =
+        _selectedInterpretationTopic.asStateFlow()
+
+    private val _evidenceInterpretationState =
+        MutableStateFlow<AiReadingUiState<EvidenceInterpretationReport>>(AiReadingUiState.Idle)
+    val evidenceInterpretationState: StateFlow<AiReadingUiState<EvidenceInterpretationReport>> =
+        _evidenceInterpretationState.asStateFlow()
+
+    fun setInterpretationTraditionId(traditionId: String) {
+        if (_selectedInterpretationTraditionId.value != traditionId) {
+            _selectedInterpretationTraditionId.value = traditionId
+            _evidenceInterpretationState.value = AiReadingUiState.Idle
+        }
+    }
+
+    fun setInterpretationTopic(topic: InterpretationTopic) {
+        if (_selectedInterpretationTopic.value != topic) {
+            _selectedInterpretationTopic.value = topic
+            _evidenceInterpretationState.value = AiReadingUiState.Idle
+        }
+    }
+
     private val _currentDestination = MutableStateFlow(AppDestination.KUNDALI)
     val currentDestination: StateFlow<AppDestination> = _currentDestination.asStateFlow()
 
@@ -372,6 +426,9 @@ class HoroscopeViewModel(
 
     private val _requestedLifeInsightsSection = MutableStateFlow<String?>(null)
     val requestedLifeInsightsSection: StateFlow<String?> = _requestedLifeInsightsSection.asStateFlow()
+
+    private val _requestedCitationId = MutableStateFlow<String?>(null)
+    val requestedCitationId: StateFlow<String?> = _requestedCitationId.asStateFlow()
 
     private val _chartStyle = MutableStateFlow(KundaliChartStyle.NORTH_INDIAN)
     val chartStyle: StateFlow<KundaliChartStyle> = _chartStyle.asStateFlow()
@@ -549,34 +606,132 @@ class HoroscopeViewModel(
             initialValue = DecaGranthasCanonicalCorpus.getSeedVerses()
         )
 
-    // Two-tier Flow error handling for Cloud Firestore real-time observation (gated by currentUserId != null)
-    val cloudChartsState: StateFlow<CloudChartsUiState> = if (currentUserId != null) {
-        cloudRepository
-            .observeUserHoroscopes(currentUserId)
-            .map<List<CloudHoroscopeRecord>, CloudChartsUiState> { CloudChartsUiState.Success(it) }
-            .catch { error ->
-                Log.w(TAG, "Error observing Cloud Firestore horoscopes", error)
-                emit(CloudChartsUiState.Error(error.message ?: "Failed to observe cloud charts"))
+    // Reactive Cloud Firestore observation strictly gated behind validated Authenticated session.
+    // In Guest or AuthenticationError states, ZERO Firestore listeners are active and local
+    // Room charts/profiles remain completely preserved.
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val cloudChartsState: StateFlow<CloudChartsUiState> = authSessionState
+        .map { session -> (session as? AuthSessionState.Authenticated)?.userId }
+        .distinctUntilChanged()
+        .flatMapLatest { uid ->
+            if (uid.isNullOrBlank()) {
+                flowOf(CloudChartsUiState.Guest)
+            } else {
+                cloudRepository
+                    .observeUserHoroscopes(uid)
+                    .map<List<CloudHoroscopeRecord>, CloudChartsUiState> { CloudChartsUiState.Success(it) }
+                    .catch { error ->
+                        Log.w(TAG, "Error observing Cloud Firestore horoscopes", error)
+                        emit(CloudChartsUiState.Error(error.message ?: "Failed to observe cloud charts"))
+                    }
             }
-            .stateIn(
-                scope = viewModelScope,
-                started = SharingStarted.WhileSubscribed(5000L),
-                initialValue = CloudChartsUiState.Loading
-            )
-    } else {
-        MutableStateFlow<CloudChartsUiState>(CloudChartsUiState.Success(emptyList())).asStateFlow()
-    }
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000L),
+            initialValue = CloudChartsUiState.Guest
+        )
 
     init {
-        // Post-login always starts immediately inside the Birth Chart Calculator Engine.
-        // No seeded sample chart or unrelated shlokas are shown until the user enters birth details.
+        if (!initialUserId.isNullOrBlank()) {
+            authGate.syncObservedProviderUser(
+                userId = initialUserId,
+                displayName = initialUserName,
+                email = null
+            )
+        }
+        // AV-HORA opens directly to the main Research Dashboard in Guest or Authenticated mode —
+        // no mandatory login wall or forced sign-in screen.
         _uiState.value = HoroscopeUiState.AwaitingBirthInput
-        _currentDestination.value = AppDestination.KUNDALI
+        _currentDestination.value = AppDestination.HOME
         // Seed the 35 Canonical Shastra Grantha tables into Room (no starter birth profiles)
         // so verse IDs and Shastra bookmarks persist reliably in SQLite.
         viewModelScope.launch {
             runCatching { repository.ensureStarterProfilesSeeded() }
                 .onFailure { Log.w(TAG, "Failed to seed Shastra Grantha tables", it) }
+        }
+    }
+
+    // ==================== OPTIONAL AUTHENTICATION & PENDING ACTION RESUMPTION ====================
+
+    fun onAuthUserUpdated(user: FirebaseUser?) {
+        authGate.syncObservedProviderUser(
+            userId = user?.uid,
+            displayName = user?.displayName,
+            email = user?.email
+        )
+    }
+
+    fun openOptionalSignInDialog(
+        action: ProtectedFeatureAction = ProtectedFeatureAction.EnableCloudAccountSync
+    ) {
+        authGate.openOptionalSignInDialog(action)
+    }
+
+    fun setAiDataConsent(granted: Boolean) {
+        authGate.setAiDataConsent(granted)
+    }
+
+    fun onContextualSignInStarted() {
+        authGate.onSignInStarted()
+    }
+
+    fun onContextualSignInSuccess(user: FirebaseUser?) {
+        val resolvedUser = user ?: Firebase.auth.currentUser
+        if (resolvedUser == null || resolvedUser.uid.isBlank()) {
+            authGate.onSignInFailed("Sign-in succeeded, but no active account session was returned. Please retry.")
+            return
+        }
+        val pendingAction = authGate.onSignInSucceeded(
+            userId = resolvedUser.uid,
+            displayName = resolvedUser.displayName,
+            email = resolvedUser.email,
+            aiConsentGranted = authDialogState.value.aiDataConsentGranted
+        )
+        _snackbarMessage.value = "Signed in as ${resolvedUser.displayName ?: resolvedUser.email ?: "Account"}. AI & Cloud sync unlocked."
+        resumePendingProtectedAction(pendingAction)
+    }
+
+    fun onContextualSignInFailure(message: String) {
+        authGate.onSignInFailed(message)
+    }
+
+    fun onContextualSignInCancelled() {
+        authGate.onSignInCancelled()
+    }
+
+    fun onUserSignedOut() {
+        authGate.onSignedOut()
+        _activeCloudDocId.value = null
+        _snackbarMessage.value = "Signed out. You remain in Guest mode with all local charts preserved."
+    }
+
+    fun confirmAiConsentAndResume() {
+        val pendingAction = authGate.confirmConsentForAuthenticatedUser()
+        resumePendingProtectedAction(pendingAction)
+    }
+
+    private fun resumePendingProtectedAction(action: ProtectedFeatureAction?) {
+        when (action) {
+            is ProtectedFeatureAction.RunEvidenceAiInterpretation -> {
+                executeEvidenceBasedInterpretation(
+                    traditionId = action.traditionId,
+                    topic = action.topic,
+                    customQuestion = action.customQuestion
+                )
+            }
+            is ProtectedFeatureAction.AskAiConsultation -> {
+                executeAskJyotishQuestionStream(action.question)
+            }
+            is ProtectedFeatureAction.GenerateStructuredAiReading -> {
+                executeStructuredJyotishReading()
+            }
+            is ProtectedFeatureAction.SyncChartToCloud -> {
+                executeCloudSyncForCurrentHoroscope(action.customTitle)
+            }
+            is ProtectedFeatureAction.EnableCloudAccountSync, null -> {
+                // Account session is now active; cloudChartsState begins syncing automatically.
+            }
         }
     }
 
@@ -587,14 +742,17 @@ class HoroscopeViewModel(
         _uiState.value = HoroscopeUiState.AwaitingBirthInput
         _structuredReadingState.value = AiReadingUiState.Idle
         _streamConsultationState.value = AiReadingUiState.Idle
+        _evidenceInterpretationState.value = AiReadingUiState.Idle
         _requestedOpenBirthForm.value = true
         _currentDestination.value = AppDestination.KUNDALI
     }
 
     fun navigateTo(destination: AppDestination) {
         if (_uiState.value !is HoroscopeUiState.Success &&
+            destination != AppDestination.HOME &&
             destination != AppDestination.KUNDALI &&
-            destination != AppDestination.SAVED
+            destination != AppDestination.SAVED &&
+            destination != AppDestination.CLASSICAL_LIBRARY
         ) {
             _requestedOpenBirthForm.value = true
             _currentDestination.value = AppDestination.KUNDALI
@@ -629,6 +787,15 @@ class HoroscopeViewModel(
 
     fun consumeLifeInsightsSectionRequest() {
         _requestedLifeInsightsSection.value = null
+    }
+
+    fun openClassicalCitation(citationId: String? = null) {
+        _requestedCitationId.value = citationId
+        _currentDestination.value = AppDestination.CLASSICAL_LIBRARY
+    }
+
+    fun consumeRequestedCitationId() {
+        _requestedCitationId.value = null
     }
 
     fun navigateToNewChartForm() {
@@ -731,12 +898,13 @@ class HoroscopeViewModel(
 
     fun calculateHoroscope(silentIfCachedAlreadyLoaded: Boolean = false) {
         val currentForm = _formState.value
-        val request = currentForm.toRequestOrNull()
-        if (request == null) {
-            _formState.update {
-                it.copy(validationError = "Please enter valid date (YYYY-MM-DD), time (HH:MM:SS), latitude (-90..90), longitude (-180..180), and timezone (-14..14).")
+        val validation = currentForm.validateForm()
+        val request = when (validation) {
+            is BirthValidationResult.Valid -> validation.request
+            is BirthValidationResult.Invalid -> {
+                _formState.update { it.copy(validationError = validation.primaryMessage) }
+                return
             }
-            return
         }
 
         if (!silentIfCachedAlreadyLoaded) {
@@ -770,6 +938,10 @@ class HoroscopeViewModel(
                         it.date == request.date && it.time == request.time && it.place.equals(request.place, ignoreCase = true)
                     }
                     _activeCloudDocId.value = matchingCloud?.id
+                    if (!silentIfCachedAlreadyLoaded) {
+                        _requestedOpenBirthForm.value = false
+                        _currentDestination.value = AppDestination.HOME
+                    }
                 }
                 is HoroscopeCallResult.Error -> {
                     if (!silentIfCachedAlreadyLoaded) {
@@ -884,6 +1056,22 @@ class HoroscopeViewModel(
     }
 
     fun generateStructuredJyotishReading() {
+        if (_uiState.value !is HoroscopeUiState.Success) {
+            _structuredReadingState.value =
+                AiReadingUiState.Error("Calculate a horoscope first before generating an AI reading.")
+            return
+        }
+        viewModelScope.launch {
+            when (authGate.evaluateProtectedAction(ProtectedFeatureAction.GenerateStructuredAiReading)) {
+                is ProtectedGateDecision.Allow -> executeStructuredJyotishReading()
+                is ProtectedGateDecision.RequireSignInOrConsent -> {
+                    // Contextual "Unlock AI Intelligence" dialog is now displayed with pending action stored.
+                }
+            }
+        }
+    }
+
+    private fun executeStructuredJyotishReading() {
         val current = (_uiState.value as? HoroscopeUiState.Success)?.data ?: run {
             _structuredReadingState.value =
                 AiReadingUiState.Error("Calculate a horoscope first before generating an AI reading.")
@@ -945,18 +1133,127 @@ class HoroscopeViewModel(
         }
     }
 
+    fun runEvidenceBasedInterpretation(
+        traditionId: String = _selectedInterpretationTraditionId.value,
+        topic: InterpretationTopic = _selectedInterpretationTopic.value,
+        customQuestion: String? = null
+    ) {
+        if (_uiState.value !is HoroscopeUiState.Success) {
+            _evidenceInterpretationState.value =
+                AiReadingUiState.Error("Calculate or load a verified birth chart before running the 12-step interpretation engine.")
+            return
+        }
+
+        _selectedInterpretationTraditionId.value = traditionId
+        _selectedInterpretationTopic.value = topic
+
+        val action = ProtectedFeatureAction.RunEvidenceAiInterpretation(
+            traditionId = traditionId,
+            topic = topic,
+            customQuestion = customQuestion
+        )
+        viewModelScope.launch {
+            when (authGate.evaluateProtectedAction(action)) {
+                is ProtectedGateDecision.Allow -> {
+                    executeEvidenceBasedInterpretation(traditionId, topic, customQuestion)
+                }
+                is ProtectedGateDecision.RequireSignInOrConsent -> {
+                    // Contextual "Unlock AI Intelligence" dialog opened; resumes automatically after auth.
+                }
+            }
+        }
+    }
+
+    private fun executeEvidenceBasedInterpretation(
+        traditionId: String,
+        topic: InterpretationTopic,
+        customQuestion: String?
+    ) {
+        val current = (_uiState.value as? HoroscopeUiState.Success)?.data ?: run {
+            _evidenceInterpretationState.value =
+                AiReadingUiState.Error("Calculate or load a verified birth chart before running the 12-step interpretation engine.")
+            return
+        }
+
+        _selectedInterpretationTraditionId.value = traditionId
+        _selectedInterpretationTopic.value = topic
+
+        val lang = _aiPreferredLanguage.value
+        val dossier = EvidencePipelineBuilder.buildDossier(
+            parsed = current,
+            traditionId = traditionId,
+            topic = topic,
+            customQuestion = customQuestion
+        )
+        val prompt = EvidencePipelineBuilder.buildGroundedAiPrompt(
+            dossier = dossier,
+            languageInstruction = lang.promptInstruction,
+            languageDisplayLabel = lang.displayLabel
+        )
+
+        viewModelScope.launch {
+            _evidenceInterpretationState.value = AiReadingUiState.Loading
+            try {
+                val response = withTimeout(60_000L) {
+                    evidenceInterpretationAiModel.generateContent(prompt)
+                }
+                val jsonString = response.text
+                if (jsonString.isNullOrBlank()) {
+                    _evidenceInterpretationState.value =
+                        AiReadingUiState.Error("AI model returned an empty response. No fallback prediction was substituted.")
+                    return@launch
+                }
+
+                // Direct JSON parsing (no regex/code-fence stripping) + integrity audit
+                val report = EvidenceAiInterpretationEngine.parseAndValidateJsonResponse(
+                    dossier = dossier,
+                    rawJson = jsonString,
+                    languageLabel = lang.displayLabel
+                )
+                _evidenceInterpretationState.value = AiReadingUiState.Success(report)
+            } catch (e: TimeoutCancellationException) {
+                Log.e(TAG, "Evidence-based interpretation timed out", e)
+                _evidenceInterpretationState.value =
+                    AiReadingUiState.Error("Interpretation timed out after 60 seconds. Please try again.")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Firebase AI evidence interpretation failed", e)
+                _evidenceInterpretationState.value =
+                    AiReadingUiState.Error(e.localizedMessage ?: "Failed to generate evidence-based interpretation.")
+            }
+        }
+    }
+
     fun askJyotishQuestionStream(question: String) {
+        val trimmed = question.trim()
+        if (trimmed.isBlank()) return
+        viewModelScope.launch {
+            when (authGate.evaluateProtectedAction(ProtectedFeatureAction.AskAiConsultation(trimmed))) {
+                is ProtectedGateDecision.Allow -> executeAskJyotishQuestionStream(trimmed)
+                is ProtectedGateDecision.RequireSignInOrConsent -> {
+                    // Contextual "Unlock AI Intelligence" dialog opened; resumes automatically after auth.
+                }
+            }
+        }
+    }
+
+    private fun executeAskJyotishQuestionStream(question: String) {
         val current = (_uiState.value as? HoroscopeUiState.Success)?.data
         val contextBlock = if (current != null) buildChartContextPrompt(current) else "No chart loaded yet."
         val lang = _aiPreferredLanguage.value
         val prompt = """
-            You are a friendly, clear Vedic Astrology Language Translator & Explainer helping a user who wants astrological predictions, rules, or Sanskrit terms explained in simple everyday words.
+            You are a direct, honest astrology research explainer helping a user understand astrological concepts or verified chart placements in clear language.
             TARGET LANGUAGE & STYLE (MANDATORY): ${lang.promptInstruction}
-            Use short paragraphs, clear bullet points, and everyday real-life examples so there is zero confusing jargon. Ground every answer accurately in the calculated birth chart telemetry below:
+            STRICT INTEGRITY RULES:
+            - Never invent planetary positions, missing calculations, Sanskrit verses, or chapter numbers.
+            - Never promise guaranteed future events.
+            - Do not exaggerate positive or negative results; if evidence is mixed or contradictory, state that plainly.
+            Ground every explanation strictly in the verified chart telemetry below:
 
             $contextBlock
 
-            User Question or Term to Explain Simply: $question
+            User Question or Term to Explain: $question
         """.trimIndent()
 
         viewModelScope.launch {
@@ -1090,7 +1387,7 @@ class HoroscopeViewModel(
         return """
             Terminology Preference: ${_terminologyMode.value.label} (${_terminologyMode.value.description})
             Native Name: ${_formState.value.name.ifBlank { "Native" }}
-            Birth Details: Place=${parsed.request.place}, Date=${parsed.request.date}, Time=${parsed.request.time}, Lat=${parsed.request.latitude}, Lon=${parsed.request.longitude}, Timezone=UTC+${parsed.request.timezone}
+            Birth Details: Place=${parsed.request.place}, Date=${parsed.request.date}, Time=${parsed.request.time}, Lat=${parsed.request.latitude}, Lon=${parsed.request.longitude}, Timezone=${BirthDataValidator.formatUtcOffset(parsed.request.timezone)}
             Astronomical Calibration: JulianDay=${avk.julianDay}, LMT_Correction=${avk.localMeanTimeOffset}, SiderealMode=${avk.ayanamsaStandard}
             Ascendant (Lagna): ${parsed.lagnaRasi.sanskritName} (${parsed.lagnaRasi.englishName}) ${parsed.lagnaDegreeFormatted} | Navamsa Lagna (D-9): ${parsed.navamsaLagnaRasi.sanskritName}
             Birth Time Rectification (BTR) & D-60 Shastiamsha: PranapadaLagna=${btr.pranapadaRasi.sanskritName} (${btr.pranapadaDegreeFormatted}, Aligned=${btr.isPranapadaAligned}), KundaLagna=${btr.kundaRasi.sanskritName} (Aligned=${btr.isKundaAligned}), BirthTattwa=${btr.birthTattwa}, D60_Shastiamsha=${btr.d60ShastiamshaDeity} (${btr.d60Nature}), RectificationScore=${btr.currentAlignmentScore}%, BestRectifiedCandidate=${btr.recommendedCandidate.formattedTime} (${btr.recommendedCandidate.alignmentScore}%)
@@ -1153,12 +1450,14 @@ class HoroscopeViewModel(
             matched.joinToString("\n")
     }
 
+    /**
+     * Public chart save action: always saves locally to Room DB without requiring sign-in,
+     * and additionally syncs to Cloud Firestore automatically if the user has a valid
+     * authenticated session.
+     */
     fun saveCurrentHoroscope(customTitle: String = "") {
         val current = (_uiState.value as? HoroscopeUiState.Success)?.data ?: return
         val currentForm = _formState.value
-        val aiSummary = (_structuredReadingState.value as? AiReadingUiState.Success)?.data?.toPlainSummary()
-            ?: (_streamConsultationState.value as? AiReadingUiState.Success)?.data
-
         val activeProfile = birthProfiles.value.firstOrNull { it.id == _activeProfileId.value }
 
         viewModelScope.launch {
@@ -1169,11 +1468,56 @@ class HoroscopeViewModel(
                 relationshipTag = activeProfile?.relationshipTag ?: "Self",
                 notes = activeProfile?.notes ?: ""
             )
-            if (currentUserId == null) {
-                _snackbarMessage.value =
-                    "Saved ${currentForm.name.ifBlank { current.request.place }} (${current.request.date}) offline in Room Database."
-                return@launch
+            when (authGate.verifyDirectProtectedAccess(requiresAiConsent = false)) {
+                is ProtectedGateDecision.Allow -> {
+                    executeCloudSyncForCurrentHoroscope(customTitle)
+                }
+                is ProtectedGateDecision.RequireSignInOrConsent -> {
+                    _snackbarMessage.value =
+                        "Saved ${currentForm.name.ifBlank { current.request.place }} locally on this device (Guest mode). Sign in anytime to sync across devices."
+                }
             }
+        }
+    }
+
+    /**
+     * Explicit Cloud Firestore sync action (e.g. clicking "Sync" in the AI Interpretation
+     * workspace or Saved Charts). Requests contextual sign-in if Guest and resumes cloud
+     * sync automatically once authenticated.
+     */
+    fun requestCloudSyncCurrentHoroscope(customTitle: String = "") {
+        if (_uiState.value !is HoroscopeUiState.Success) {
+            _snackbarMessage.value = "Calculate or load a chart before syncing to Cloud Firestore."
+            return
+        }
+        viewModelScope.launch {
+            when (authGate.evaluateProtectedAction(ProtectedFeatureAction.SyncChartToCloud(customTitle))) {
+                is ProtectedGateDecision.Allow -> executeCloudSyncForCurrentHoroscope(customTitle)
+                is ProtectedGateDecision.RequireSignInOrConsent -> {
+                    // Contextual sign-in dialog shown; resumes cloud sync automatically upon login.
+                }
+            }
+        }
+    }
+
+    private fun executeCloudSyncForCurrentHoroscope(customTitle: String = "") {
+        val current = (_uiState.value as? HoroscopeUiState.Success)?.data ?: return
+        val currentForm = _formState.value
+        val aiSummary = (_evidenceInterpretationState.value as? AiReadingUiState.Success)?.data?.executiveSummary
+            ?: (_structuredReadingState.value as? AiReadingUiState.Success)?.data?.toPlainSummary()
+            ?: (_streamConsultationState.value as? AiReadingUiState.Success)?.data
+        val activeProfile = birthProfiles.value.firstOrNull { it.id == _activeProfileId.value }
+
+        viewModelScope.launch {
+            // Ensure local copy is always preserved alongside cloud sync
+            repository.saveHoroscope(
+                title = customTitle,
+                parsed = current,
+                personName = currentForm.name,
+                relationshipTag = activeProfile?.relationshipTag ?: "Self",
+                notes = activeProfile?.notes ?: ""
+            )
+
             val existingCloudCharts = (cloudChartsState.value as? CloudChartsUiState.Success)?.charts.orEmpty()
             val existingDocId = _activeCloudDocId.value?.takeIf { id ->
                 existingCloudCharts.any {
@@ -1196,15 +1540,15 @@ class HoroscopeViewModel(
                 if (updateRes.isSuccess) {
                     _activeCloudDocId.value = existingDocId
                     _snackbarMessage.value =
-                        "Updated existing Cloud Firestore chart for ${currentForm.name.ifBlank { current.request.place }} with latest Gemini reading."
+                        "Updated Cloud Firestore chart for ${currentForm.name.ifBlank { current.request.place }} with latest AI interpretation."
                 } else {
                     _snackbarMessage.value =
-                        "Saved offline in Room DB; Cloud update error: ${updateRes.exceptionOrNull()?.localizedMessage ?: "Failed"}"
+                        "Saved locally on device; Cloud update error: ${updateRes.exceptionOrNull()?.localizedMessage ?: "Failed"}"
                 }
             } else if (existingDocId != null) {
                 _activeCloudDocId.value = existingDocId
                 _snackbarMessage.value =
-                    "Chart for ${currentForm.name.ifBlank { current.request.place }} is already synced to Cloud Firestore (no duplicate created)."
+                    "Chart for ${currentForm.name.ifBlank { current.request.place }} is already synced to Cloud Firestore."
             } else {
                 val cloudRes = cloudRepository.saveParsedHoroscopeToCloud(
                     title = customTitle.ifBlank { "${currentForm.name.ifBlank { current.request.place }} • ${current.request.place} (${current.request.date})" },
@@ -1214,10 +1558,10 @@ class HoroscopeViewModel(
                 if (cloudRes.isSuccess) {
                     _activeCloudDocId.value = cloudRes.getOrNull()
                     _snackbarMessage.value =
-                        "Saved ${currentForm.name.ifBlank { current.request.place }} to Room offline DB & Cloud Firestore."
+                        "Saved ${currentForm.name.ifBlank { current.request.place }} locally & synced to Cloud Firestore."
                 } else {
                     _snackbarMessage.value =
-                        "Saved offline in Room DB; Cloud sync error: ${cloudRes.exceptionOrNull()?.localizedMessage ?: "Failed"}"
+                        "Saved locally on device; Cloud sync error: ${cloudRes.exceptionOrNull()?.localizedMessage ?: "Failed"}"
                 }
             }
         }
@@ -1247,7 +1591,7 @@ class HoroscopeViewModel(
                         mode = _terminologyMode.value
                     )
                 )
-                _currentDestination.value = AppDestination.KUNDALI
+                _currentDestination.value = AppDestination.HOME
                 _snackbarMessage.value =
                     "Loaded ${profile.name} (${profile.place}) instantly from offline Room Database."
                 // Refresh silently in background if online
@@ -1267,12 +1611,13 @@ class HoroscopeViewModel(
         isFavorite: Boolean = true
     ) {
         val currentForm = _formState.value
-        val req = currentForm.toRequestOrNull()
-        if (req == null) {
-            _formState.update {
-                it.copy(validationError = "Please enter valid date (YYYY-MM-DD), time (HH:MM:SS), latitude (-90..90), longitude (-180..180), and timezone (-14..14) before saving profile.")
+        val validation = currentForm.validateForm()
+        val req = when (validation) {
+            is BirthValidationResult.Valid -> validation.request
+            is BirthValidationResult.Invalid -> {
+                _formState.update { it.copy(validationError = validation.primaryMessage) }
+                return
             }
-            return
         }
         val currentParsed = (_uiState.value as? HoroscopeUiState.Success)?.data?.takeIf {
             it.request.date == req.date && it.request.time == req.time &&
@@ -1401,7 +1746,7 @@ class HoroscopeViewModel(
             val parsed = repository.parseSavedEntity(entity)
             _uiState.value = HoroscopeUiState.Success(parsed)
             _selectedRasiNumber.value = parsed.lagnaRasi.number
-            _currentDestination.value = AppDestination.KUNDALI
+            _currentDestination.value = AppDestination.HOME
             _snackbarMessage.value = "Loaded saved chart for ${entity.place} from Room DB."
         }
     }
@@ -1439,7 +1784,7 @@ class HoroscopeViewModel(
             if (!record.aiReading.isNullOrBlank()) {
                 _streamConsultationState.value = AiReadingUiState.Success(record.aiReading)
             }
-            _currentDestination.value = AppDestination.KUNDALI
+            _currentDestination.value = AppDestination.HOME
             _snackbarMessage.value = "Loaded Cloud Firestore chart for ${record.place}."
         }
     }
@@ -1462,6 +1807,7 @@ class HoroscopeViewModel(
             )
             _structuredReadingState.value = AiReadingUiState.Idle
             _streamConsultationState.value = AiReadingUiState.Idle
+            _evidenceInterpretationState.value = AiReadingUiState.Idle
             _uiState.value = HoroscopeUiState.AwaitingBirthInput
             _requestedOpenBirthForm.value = true
             _currentDestination.value = AppDestination.KUNDALI
@@ -1477,6 +1823,13 @@ class HoroscopeViewModel(
 
     fun deleteCloudHoroscope(docId: String) {
         viewModelScope.launch {
+            when (val gate = authGate.verifyDirectProtectedAccess(requiresAiConsent = false)) {
+                is ProtectedGateDecision.RequireSignInOrConsent -> {
+                    _snackbarMessage.value = gate.reason
+                    return@launch
+                }
+                is ProtectedGateDecision.Allow -> Unit
+            }
             val res = cloudRepository.deleteCloudHoroscope(docId)
             if (res.isSuccess) {
                 if (_activeCloudDocId.value == docId) {

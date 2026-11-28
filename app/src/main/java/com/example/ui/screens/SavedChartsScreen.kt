@@ -126,6 +126,7 @@ fun SavedChartsScreen(
     onToggleTheme: () -> Unit = {},
     terminologyMode: TerminologyMode = TerminologyMode.BILINGUAL,
     onSetTerminologyMode: (TerminologyMode) -> Unit = {},
+    onRequestCloudSignIn: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var searchQuery by rememberSaveable { mutableStateOf("") }
@@ -614,6 +615,48 @@ fun SavedChartsScreen(
         }
 
         when (cloudChartsState) {
+            is CloudChartsUiState.Guest -> {
+                item {
+                    Card(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .widthIn(max = 680.dp)
+                            .border(
+                                1.dp,
+                                MaterialTheme.colorScheme.outline.copy(alpha = 0.45f),
+                                RoundedCornerShape(16.dp)
+                            )
+                            .testTag("cloud_charts_guest_info_card"),
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                        )
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text(
+                                text = "Guest Mode — Local Device Storage Active",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "Your offline birth profiles and saved snapshots above are stored privately on this device without needing an account. Sign in only if you want multi-device Cloud Firestore backup and AI interpretations.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            OutlinedButton(
+                                onClick = onRequestCloudSignIn,
+                                modifier = Modifier.testTag("saved_charts_optional_cloud_signin_button")
+                            ) {
+                                Text("Sign in for Optional Cloud Sync")
+                            }
+                        }
+                    }
+                }
+            }
             is CloudChartsUiState.Loading -> {
                 item {
                     Row(

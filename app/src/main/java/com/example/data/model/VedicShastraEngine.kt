@@ -84,7 +84,8 @@ data class SarvashtakavargaSummary(
     val dharmaTotal: Int,
     val arthaTotal: Int,
     val kamaTotal: Int,
-    val mokshaTotal: Int
+    val mokshaTotal: Int,
+    val isVerifiedFromApi: Boolean = true
 )
 
 data class AntardashaSubPeriod(
@@ -657,61 +658,56 @@ object VedicShastraEngine {
 
     private fun computeAshtakavarga(parsed: ParsedHoroscope): SarvashtakavargaSummary {
         val savChart = parsed.divisionalCharts.firstOrNull { it.code == "SAV" }
+            ?: return SarvashtakavargaSummary(
+                totalBindus = 0,
+                houseBindus = emptyList(),
+                dharmaTotal = 0,
+                arthaTotal = 0,
+                kamaTotal = 0,
+                mokshaTotal = 0,
+                isVerifiedFromApi = false
+            )
         val lagnaNum = parsed.lagnaRasi.number
 
-        val rawHouseBindus = (1..12).map { houseNum ->
+        val houseItems = mutableListOf<HouseBinduItem>()
+        for (houseNum in 1..12) {
             val rasiNum = ((lagnaNum - 1 + houseNum - 1).mod(12)) + 1
-            val fromChart = savChart?.grahas?.firstOrNull { it.id == "sav_$rasiNum" }
+            val bindus = savChart.grahas.firstOrNull { it.id == "sav_$rasiNum" }
                 ?.formattedDegree?.substringBefore(" ")?.toIntOrNull()
-
-            fromChart ?: run {
-                val occCount = parsed.rasiHouseMap[rasiNum]?.count { it.id != "lagna" } ?: 0
-                val base = when (houseNum) {
-                    1, 4, 5, 9, 10, 11 -> 29 + (rasiNum % 4)
-                    2, 3, 7 -> 27 + (rasiNum % 4)
-                    else -> 25 + (rasiNum % 3)
-                }
-                (base + occCount).coerceIn(22, 36)
-            }
-        }.toMutableList()
-
-        if (savChart == null) {
-            var diff = 337 - rawHouseBindus.sum()
-            var idx = 0
-            while (diff != 0) {
-                val step = if (diff > 0) 1 else -1
-                val cur = rawHouseBindus[idx]
-                if ((step > 0 && cur < 39) || (step < 0 && cur > 19)) {
-                    rawHouseBindus[idx] = cur + step
-                    diff -= step
-                }
-                idx = (idx + 1) % 12
-            }
-        }
-
-        val houseItems = (1..12).map { houseNum ->
-            val rasiNum = ((lagnaNum - 1 + houseNum - 1).mod(12)) + 1
+                ?: continue
             val rasi = RasiInfo.fromNumber(rasiNum)
-            val bindus = rawHouseBindus[houseNum - 1]
-
             val tier = when {
                 bindus >= 30 -> "Shubha (Strong ≥30)"
                 bindus >= 28 -> "Madhyama (Balanced)"
                 else -> "Ksheena (<28)"
             }
-            HouseBinduItem(
-                houseNumber = houseNum,
-                rasi = rasi,
-                bindus = bindus,
-                tierLabel = tier
+            houseItems.add(
+                HouseBinduItem(
+                    houseNumber = houseNum,
+                    rasi = rasi,
+                    bindus = bindus,
+                    tierLabel = tier
+                )
+            )
+        }
+
+        if (houseItems.size < 12) {
+            return SarvashtakavargaSummary(
+                totalBindus = houseItems.sumOf { it.bindus },
+                houseBindus = houseItems,
+                dharmaTotal = houseItems.filter { it.houseNumber in listOf(1, 5, 9) }.sumOf { it.bindus },
+                arthaTotal = houseItems.filter { it.houseNumber in listOf(2, 6, 10) }.sumOf { it.bindus },
+                kamaTotal = houseItems.filter { it.houseNumber in listOf(3, 7, 11) }.sumOf { it.bindus },
+                mokshaTotal = houseItems.filter { it.houseNumber in listOf(4, 8, 12) }.sumOf { it.bindus },
+                isVerifiedFromApi = false
             )
         }
 
         val byHouse = houseItems.associateBy { it.houseNumber }
-        val dharma = listOf(1, 5, 9).sumOf { byHouse[it]?.bindus ?: 28 }
-        val artha = listOf(2, 6, 10).sumOf { byHouse[it]?.bindus ?: 28 }
-        val kama = listOf(3, 7, 11).sumOf { byHouse[it]?.bindus ?: 28 }
-        val moksha = listOf(4, 8, 12).sumOf { byHouse[it]?.bindus ?: 28 }
+        val dharma = listOf(1, 5, 9).sumOf { byHouse[it]?.bindus ?: 0 }
+        val artha = listOf(2, 6, 10).sumOf { byHouse[it]?.bindus ?: 0 }
+        val kama = listOf(3, 7, 11).sumOf { byHouse[it]?.bindus ?: 0 }
+        val moksha = listOf(4, 8, 12).sumOf { byHouse[it]?.bindus ?: 0 }
 
         return SarvashtakavargaSummary(
             totalBindus = houseItems.sumOf { it.bindus },
@@ -719,30 +715,14 @@ object VedicShastraEngine {
             dharmaTotal = dharma,
             arthaTotal = artha,
             kamaTotal = kama,
-            mokshaTotal = moksha
+            mokshaTotal = moksha,
+            isVerifiedFromApi = true
         )
     }
 
     private fun computeJulianDayString(req: HoroscopeRequest): String {
-        val dParts = req.date.split("-")
-        val y = dParts.getOrNull(0)?.toIntOrNull() ?: 1990
-        val m = dParts.getOrNull(1)?.toIntOrNull() ?: 1
-        val d = dParts.getOrNull(2)?.toIntOrNull() ?: 1
-        val tParts = req.time.split(":")
-        val hh = tParts.getOrNull(0)?.toDoubleOrNull() ?: 6.0
-        val mm = tParts.getOrNull(1)?.toDoubleOrNull() ?: 30.0
-        val ss = tParts.getOrNull(2)?.toDoubleOrNull() ?: 0.0
-        val utHours = (hh + mm / 60.0 + ss / 3600.0) - req.timezone
-
-        var jy = y
-        var jm = m
-        if (jm <= 2) {
-            jy -= 1
-            jm += 12
-        }
-        val a = jy / 100
-        val b = 2 - a + (a / 4)
-        val jd = floor(365.25 * (jy + 4716)) + floor(30.6001 * (jm + 1)) + d + (utHours / 24.0) + b - 1524.5
+        val jd = com.example.data.validation.BirthDataValidator.computeJulianDay(req)
+            ?: return "Unavailable (Invalid Date/Time)"
         return String.format(java.util.Locale.US, "JD %.4f", jd)
     }
 }

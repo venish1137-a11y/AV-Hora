@@ -92,8 +92,12 @@ import com.example.data.repository.CloudHoroscopeRecord
 import com.example.ui.components.CoordinatedLiveCommandRibbon
 import com.example.ui.components.CosmicObservatoryHeroCard
 import com.example.ui.components.LifeChapterDirectoryCard
+import com.example.ui.components.LifeInsightsDetailTopBar
 import com.example.ui.components.LifeStudioDirectoryCard
 import com.example.ui.components.themeAdaptiveAccent
+import com.example.ui.designsystem.AvHoraResponsiveGrid
+import com.example.ui.designsystem.AvHoraTheme
+import com.example.ui.designsystem.LocalAvHoraViewportClass
 import com.example.ui.viewmodel.HoroscopeUiState
 import com.example.ui.viewmodel.PartnerSynastryUiState
 import com.example.util.CompleteAstrologyGuidePdfExporter
@@ -217,9 +221,14 @@ fun LifeInsightsScreen(
         is HoroscopeUiState.Success -> {
             val parsed = uiState.data
             val displayName = nativeName.ifBlank { parsed.request.place }
-            LaunchedEffect(parsed) {
-                activePageKey = "HOME"
-                preselectedGranthaModule = 0
+            var lastChartKey by rememberSaveable { mutableStateOf("") }
+            val currentChartKey = "${parsed.request.date}_${parsed.request.time}_${parsed.request.place}"
+            LaunchedEffect(currentChartKey) {
+                if (lastChartKey.isNotEmpty() && lastChartKey != currentChartKey) {
+                    activePageKey = "HOME"
+                    preselectedGranthaModule = 0
+                }
+                lastChartKey = currentChartKey
             }
 
             // Compute every deterministic engine once per chart
@@ -307,6 +316,8 @@ fun LifeInsightsScreen(
                     pageKey == "HOME" -> {
                         val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
                         val goldAccent = themeAdaptiveAccent(0xFFD4AF37L)
+                        val viewport = LocalAvHoraViewportClass.current
+                        val maxContentW = viewport.maxContentWidth
                         val visibleChapters = when (chapterDomainFilter) {
                             "ACTIVE_NOW" -> readableChapters.filter { it.timingWindow.isCurrentlyActive }
                             "SELF_MIND" -> readableChapters.filter { it.domainKey in setOf("SELF", "MIND", "SOUL") }
@@ -316,15 +327,92 @@ fun LifeInsightsScreen(
                             else -> readableChapters
                         }
 
+                        data class StudioCardEntry(
+                            val key: String,
+                            val title: String,
+                            val subtitle: String,
+                            val badgeText: String,
+                            val icon: androidx.compose.ui.graphics.vector.ImageVector,
+                            val accentHex: Long,
+                            val tag: String,
+                            val onClick: () -> Unit
+                        )
+
+                        val studioCards = listOf(
+                            StudioCardEntry(
+                                key = "time",
+                                title = "Time & Dashas Studio",
+                                subtitle = "4 Predictive Horizons, live Gochara transits, Vimshottari, Varshaphal, Kalachakra & Muhurta Finder.",
+                                badgeText = "LIVE CLOCK • ${activeMaha?.lord ?: "—"}/${activeBhukti?.bhuktiLord ?: "—"}",
+                                icon = Icons.Default.Schedule,
+                                accentHex = 0xFF38BDF8L,
+                                tag = "life_studio_card_time",
+                                onClick = { activePageKey = "TIME_STUDIO" }
+                            ),
+                            StudioCardEntry(
+                                key = "shastras",
+                                title = "35 Classical Shastras & Bookmarks",
+                                subtitle = "Complete PDF exporter, Bookmarked Vault & interactive Sanskrit/Hindi/English library (#30–#64).",
+                                badgeText = "✦ $totalMatchedVerses MATCHED VERSES",
+                                icon = Icons.AutoMirrored.Filled.MenuBook,
+                                accentHex = 0xFFEC4899L,
+                                tag = "life_studio_card_shastras",
+                                onClick = {
+                                    preselectedGranthaModule = 0
+                                    activePageKey = "SHASTRA_LIBRARY"
+                                }
+                            ),
+                            StudioCardEntry(
+                                key = "harmony",
+                                title = "Cosmic Harmony, Domains & Remedies",
+                                subtitle = "4-Pillar Purushartha gauge, Life Domain Rings & personalized Vedic remedies for your chart.",
+                                badgeText = "HARMONY ${dailyHorizon.overallHarmonyScore}%",
+                                icon = Icons.Default.AutoAwesome,
+                                accentHex = 0xFFD4AF37L,
+                                tag = "life_studio_card_harmony",
+                                onClick = { activePageKey = "HARMONY_OVERVIEW" }
+                            ),
+                            StudioCardEntry(
+                                key = "planets",
+                                title = "Planets & 12-House Strength Atlas",
+                                subtitle = "Interactive 12-House Ashtakavarga graph, 9-Planet Arena, 16 Varga Charts & Chakra Lab.",
+                                badgeText = "12 HOUSES • 9 PLANETS",
+                                icon = Icons.Default.Public,
+                                accentHex = 0xFF10B981L,
+                                tag = "life_studio_card_planets",
+                                onClick = { activePageKey = "PLANETS_HOUSES" }
+                            ),
+                            StudioCardEntry(
+                                key = "yogas",
+                                title = "Active Yogas & 12 Simple Rules",
+                                subtitle = "Laghu Parashari board, every active Yoga/Dosha with Dasha dates & all 12 rules explained simply.",
+                                badgeText = "${shastra.classicalYogas.size} YOGAS • 12 RULES",
+                                icon = Icons.Default.Star,
+                                accentHex = 0xFFF59E0BL,
+                                tag = "life_studio_card_yogas",
+                                onClick = { activePageKey = "YOGAS_RULES" }
+                            ),
+                            StudioCardEntry(
+                                key = "specialist",
+                                title = "Specialist Systems & 36-Guna Match",
+                                subtitle = "KP 12 Cusps, Jaimini Karakas, Bhrigu Nandi Nadi, BTR D-60, Panchapakshi & Partner Synastry.",
+                                badgeText = "KP • JAIMINI • 36-GUNA",
+                                icon = Icons.Default.Favorite,
+                                accentHex = 0xFFA78BFAL,
+                                tag = "life_studio_card_specialist",
+                                onClick = { activePageKey = "SPECIALIST_MATCH" }
+                            )
+                        )
+
                         LazyColumn(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .testTag("life_insights_screen_list"),
-                            contentPadding = PaddingValues(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(14.dp),
+                            contentPadding = PaddingValues(viewport.horizontalScreenPadding),
+                            verticalArrangement = Arrangement.spacedBy(AvHoraTheme.spacing.md),
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
-                            // 1. Compact Celestial Hero Banner
+                            // 1. Compact Editorial Hero Banner
                             item(key = "life_insights_hero") {
                                 CosmicObservatoryHeroCard(
                                     drawableRes = R.drawable.img_life_insights_hero,
@@ -349,7 +437,7 @@ fun LifeInsightsScreen(
                                     },
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .widthIn(max = 720.dp)
+                                        .widthIn(max = maxContentW)
                                 )
                             }
 
@@ -371,112 +459,43 @@ fun LifeInsightsScreen(
                                     },
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .widthIn(max = 720.dp)
+                                        .widthIn(max = maxContentW)
                                 )
                             }
 
-                            // 3. Coordinated Studios Directory (Tap Any Title -> Full Second Page)
+                            // 3. Coordinated Studios Directory (1 col Mobile • 2 col Tablet • 3 col Desktop)
                             item(key = "studios_directory_header") {
                                 SectionIntroHeader(
                                     title = "Explore Studios",
                                     subtitle = "Tap any title to open its dedicated full-screen workspace.",
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .widthIn(max = 720.dp)
+                                        .widthIn(max = maxContentW)
                                 )
                             }
 
-                            item(key = "studio_card_time") {
-                                LifeStudioDirectoryCard(
-                                    title = "Time & Dashas Studio",
-                                    subtitle = "4 Predictive Horizons, live Gochara transits, Vimshottari, Varshaphal, Kalachakra & Muhurta Finder.",
-                                    badgeText = "LIVE CLOCK • ${activeMaha?.lord ?: "—"}/${activeBhukti?.bhuktiLord ?: "—"}",
-                                    icon = Icons.Default.Schedule,
-                                    accentHex = 0xFF38BDF8L,
-                                    onClick = { activePageKey = "TIME_STUDIO" },
+                            item(key = "studios_responsive_grid") {
+                                AvHoraResponsiveGrid(
+                                    items = studioCards,
+                                    mobileColumns = 1,
+                                    tabletColumns = 2,
+                                    desktopColumns = 3,
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .widthIn(max = 720.dp)
-                                        .testTag("life_studio_card_time")
-                                )
-                            }
-
-                            item(key = "studio_card_shastras") {
-                                LifeStudioDirectoryCard(
-                                    title = "35 Classical Shastras & Bookmarks",
-                                    subtitle = "Complete PDF exporter, Bookmarked Vault & interactive Sanskrit/Hindi/English library (#30–#64).",
-                                    badgeText = "✦ $totalMatchedVerses MATCHED VERSES",
-                                    icon = Icons.AutoMirrored.Filled.MenuBook,
-                                    accentHex = 0xFFEC4899L,
-                                    onClick = {
-                                        preselectedGranthaModule = 0
-                                        activePageKey = "SHASTRA_LIBRARY"
-                                    },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .widthIn(max = 720.dp)
-                                        .testTag("life_studio_card_shastras")
-                                )
-                            }
-
-                            item(key = "studio_card_harmony") {
-                                LifeStudioDirectoryCard(
-                                    title = "Cosmic Harmony, Domains & Remedies",
-                                    subtitle = "4-Pillar Purushartha gauge, Life Domain Rings & personalized Vedic remedies for your chart.",
-                                    badgeText = "HARMONY ${dailyHorizon.overallHarmonyScore}%",
-                                    icon = Icons.Default.AutoAwesome,
-                                    accentHex = 0xFFD4AF37L,
-                                    onClick = { activePageKey = "HARMONY_OVERVIEW" },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .widthIn(max = 720.dp)
-                                        .testTag("life_studio_card_harmony")
-                                )
-                            }
-
-                            item(key = "studio_card_planets") {
-                                LifeStudioDirectoryCard(
-                                    title = "Planets & 12-House Strength Atlas",
-                                    subtitle = "Interactive 12-House Ashtakavarga graph, 9-Planet Arena, 16 Varga Charts & Chakra Lab.",
-                                    badgeText = "12 HOUSES • 9 PLANETS",
-                                    icon = Icons.Default.Public,
-                                    accentHex = 0xFF10B981L,
-                                    onClick = { activePageKey = "PLANETS_HOUSES" },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .widthIn(max = 720.dp)
-                                        .testTag("life_studio_card_planets")
-                                )
-                            }
-
-                            item(key = "studio_card_yogas") {
-                                LifeStudioDirectoryCard(
-                                    title = "Active Yogas & 12 Simple Rules",
-                                    subtitle = "Laghu Parashari board, every active Yoga/Dosha with Dasha dates & all 12 rules explained simply.",
-                                    badgeText = "${shastra.classicalYogas.size} YOGAS • 12 RULES",
-                                    icon = Icons.Default.Star,
-                                    accentHex = 0xFFF59E0BL,
-                                    onClick = { activePageKey = "YOGAS_RULES" },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .widthIn(max = 720.dp)
-                                        .testTag("life_studio_card_yogas")
-                                )
-                            }
-
-                            item(key = "studio_card_specialist") {
-                                LifeStudioDirectoryCard(
-                                    title = "Specialist Systems & 36-Guna Match",
-                                    subtitle = "KP 12 Cusps, Jaimini Karakas, Bhrigu Nandi Nadi, BTR D-60, Panchapakshi & Partner Synastry.",
-                                    badgeText = "KP • JAIMINI • 36-GUNA",
-                                    icon = Icons.Default.Favorite,
-                                    accentHex = 0xFFA78BFAL,
-                                    onClick = { activePageKey = "SPECIALIST_MATCH" },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .widthIn(max = 720.dp)
-                                        .testTag("life_studio_card_specialist")
-                                )
+                                        .widthIn(max = maxContentW)
+                                ) { card ->
+                                    LifeStudioDirectoryCard(
+                                        title = card.title,
+                                        subtitle = card.subtitle,
+                                        badgeText = card.badgeText,
+                                        icon = card.icon,
+                                        accentHex = card.accentHex,
+                                        onClick = card.onClick,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag(card.tag)
+                                    )
+                                }
                             }
 
                             // 4. 10 Coordinated Life Chapters Title Directory
@@ -486,7 +505,7 @@ fun LifeInsightsScreen(
                                     subtitle = "Tap any chapter title to read its full Planetary Position Results, Active Timing & Shastra Proof.",
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .widthIn(max = 720.dp)
+                                        .widthIn(max = maxContentW)
                                 )
                             }
 
@@ -502,7 +521,7 @@ fun LifeInsightsScreen(
                                 LazyRow(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .widthIn(max = 720.dp),
+                                        .widthIn(max = maxContentW),
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     items(domainFilters) { (code, label) ->
@@ -529,14 +548,22 @@ fun LifeInsightsScreen(
                                 }
                             }
 
-                            items(visibleChapters, key = { "chapter_title_row_${it.chapterNumber}" }) { chapter ->
-                                LifeChapterDirectoryCard(
-                                    chapter = chapter,
-                                    onClick = { activePageKey = "CHAPTER_${chapter.chapterNumber}" },
+                            item(key = "chapters_responsive_grid") {
+                                AvHoraResponsiveGrid(
+                                    items = visibleChapters,
+                                    mobileColumns = 1,
+                                    tabletColumns = 2,
+                                    desktopColumns = 2,
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .widthIn(max = 720.dp)
-                                )
+                                        .widthIn(max = maxContentW)
+                                ) { chapter ->
+                                    LifeChapterDirectoryCard(
+                                        chapter = chapter,
+                                        onClick = { activePageKey = "CHAPTER_${chapter.chapterNumber}" },
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                }
                             }
 
                             // 5. Subtle Footer Bridge to Optional AI Language Tab
@@ -544,7 +571,7 @@ fun LifeInsightsScreen(
                                 Card(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .widthIn(max = 720.dp)
+                                        .widthIn(max = maxContentW)
                                         .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(18.dp)),
                                     shape = RoundedCornerShape(18.dp),
                                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),

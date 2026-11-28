@@ -635,6 +635,17 @@ internal class EditorialPdfWriter(
 
         canvas.drawText("12-House Strength Map (Sarvashtakavarga Bindus • Green >=30 Peak, Gold 25–29 Balanced, Amber <25 Care)", MARGIN + 12f, cursorY + 15f, headingPaint)
 
+        if (houseBindus.isEmpty()) {
+            canvas.drawText(
+                "Sarvashtakavarga (SAV) bindus were not provided by the calculation source (not fabricated).",
+                MARGIN + 18f,
+                cursorY + 64f,
+                smallMutedPaint
+            )
+            cursorY += cardH + 10f
+            return
+        }
+
         val chartLeft = MARGIN + 18f
         val chartRight = PAGE_WIDTH - MARGIN - 14f
         val chartBottom = cursorY + cardH - 26f

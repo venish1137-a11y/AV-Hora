@@ -74,6 +74,23 @@ import com.example.ui.components.KpCuspalAndSignificatorCard
 import com.example.ui.components.LiveGocharaAndSadeSatiCard
 import com.example.ui.components.ShadbalaAndAshtakavargaCard
 import com.example.ui.components.navagrahaAccentColor
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Public
+import androidx.compose.ui.text.style.TextAlign
+import com.example.ui.designsystem.AvHoraAnalyticalCard
+import com.example.ui.designsystem.AvHoraDataTable
+import com.example.ui.designsystem.AvHoraEvidencePanel
+import com.example.ui.designsystem.AvHoraMetricTile
+import com.example.ui.designsystem.AvHoraResponsiveGrid
+import com.example.ui.designsystem.AvHoraTableColumn
+import com.example.ui.designsystem.AvHoraTheme
+import com.example.ui.designsystem.AvHoraTone
+import com.example.ui.designsystem.LocalAvHoraViewportClass
+import com.example.data.registry.AstrologyDataRegistry
+import com.example.ui.components.astrodata.AspectsComponent
+import com.example.ui.components.astrodata.BhavabalaComponent
+import com.example.ui.components.astrodata.ConjunctionsComponent
+import com.example.ui.components.astrodata.RetrogradeAndCombustionComponent
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.viewmodel.HoroscopeUiState
 import java.util.Locale
@@ -85,6 +102,7 @@ import kotlin.math.sin
 @Composable
 fun GrahasScreen(
     uiState: HoroscopeUiState,
+    onOpenDataCoverage: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var selectedGrahaId by remember { mutableStateOf<String?>(null) }
@@ -124,29 +142,210 @@ fun GrahasScreen(
             val parsed = uiState.data
             val shastraProfile = remember(parsed) { VedicShastraEngine.analyzeHoroscope(parsed) }
             val metricsById = shastraProfile.planetMetrics
+            val viewport = LocalAvHoraViewportClass.current
+            val maxContentW = viewport.maxContentWidth
+
+            val strongestPlanet = remember(parsed, metricsById) {
+                parsed.grahas
+                    .filter { it.id != "lagna" }
+                    .maxByOrNull { metricsById[it.id]?.shadbalaPercent ?: 0 }
+            }
+            val retrogradeCount = remember(parsed) {
+                parsed.grahas.count { it.isRetrograde && it.id !in setOf("rahu", "ketu", "lagna") }
+            }
+            val combustCount = remember(parsed) {
+                parsed.grahas.count { it.isCombust }
+            }
+            val moonGraha = remember(parsed) { parsed.grahas.firstOrNull { it.id == "moon" } }
+
+            val grahaTableColumns = remember(metricsById) {
+                listOf(
+                    AvHoraTableColumn<GrahaPosition>(
+                        id = "graha",
+                        title = "Graha",
+                        width = 112.dp,
+                        sortKey = { it.name },
+                        valueProvider = { "${it.name}${if (it.isRetrograde) " (R)" else ""}" }
+                    ),
+                    AvHoraTableColumn(
+                        id = "rasi",
+                        title = "Rasi (D-1)",
+                        width = 118.dp,
+                        sortKey = { it.rasi.number },
+                        valueProvider = { "${it.rasi.sanskritName} (${it.rasi.englishName})" }
+                    ),
+                    AvHoraTableColumn(
+                        id = "degree",
+                        title = "Longitude",
+                        width = 96.dp,
+                        alignment = TextAlign.End,
+                        isMonospace = true,
+                        sortKey = { it.degreeInSign ?: -1.0 },
+                        valueProvider = { it.formattedDegree }
+                    ),
+                    AvHoraTableColumn(
+                        id = "house",
+                        title = "Bhava",
+                        width = 66.dp,
+                        alignment = TextAlign.Center,
+                        isMonospace = true,
+                        sortKey = { it.house },
+                        valueProvider = { "H${it.house}" }
+                    ),
+                    AvHoraTableColumn(
+                        id = "nakshatra",
+                        title = "Nakshatra",
+                        width = 126.dp,
+                        sortKey = { it.nakshatra },
+                        valueProvider = {
+                            if (it.pada != null) "${it.nakshatra} P${it.pada}" else it.nakshatra
+                        }
+                    ),
+                    AvHoraTableColumn(
+                        id = "d9",
+                        title = "Navamsa",
+                        width = 94.dp,
+                        sortKey = { it.navamsaRasi.number },
+                        valueProvider = { it.navamsaRasi.sanskritName }
+                    ),
+                    AvHoraTableColumn(
+                        id = "strength",
+                        title = "Strength",
+                        width = 92.dp,
+                        alignment = TextAlign.End,
+                        isMonospace = true,
+                        sortKey = { metricsById[it.id]?.shadbalaPercent ?: 0 },
+                        valueProvider = {
+                            val m = metricsById[it.id]
+                            if (m != null) "${m.shadbalaPercent}%" else "—"
+                        },
+                        toneProvider = { g ->
+                            val pct = metricsById[g.id]?.shadbalaPercent ?: 0
+                            when {
+                                g.isCombust -> AvHoraTone.WARNING
+                                pct >= 120 -> AvHoraTone.POSITIVE
+                                pct in 1..85 -> AvHoraTone.CAUTION
+                                else -> AvHoraTone.GOLD
+                            }
+                        }
+                    )
+                )
+            }
+
             LazyColumn(
                 modifier = modifier
                     .fillMaxSize()
                     .testTag("grahas_list"),
-                contentPadding = PaddingValues(16.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
+                contentPadding = PaddingValues(viewport.horizontalScreenPadding),
+                verticalArrangement = Arrangement.spacedBy(AvHoraTheme.spacing.md),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 item {
-                    Column(
+                    AvHoraAnalyticalCard(
+                        overline = "ASTRONOMICAL EPHEMERIS · SIDEREAL LAHIRI",
+                        title = "Graha Sphuta & Planetary Strength",
+                        subtitle = "${parsed.request.place} · ${parsed.request.date} ${parsed.request.time} · Chitrapaksha Ayanamsa",
+                        badgeText = "${parsed.grahas.size} Celestial Points",
+                        badgeTone = AvHoraTone.GOLD,
+                        leadingIcon = Icons.Default.Public,
+                        tooltipTitle = "Graha Sphuta",
+                        tooltipDevanagari = "ग्रह स्फुट",
+                        tooltipBody = "Exact sidereal longitudes, house placements, Nakshatra padas, D-9 Navamsa positions, and planetary dignity derived from the calculated birth ephemeris.",
+                        sourceFooter = "Data Source: Live Ephemeris Calculation · Parashari Dignity & KP Sub-Lord Matrix",
                         modifier = Modifier
                             .fillMaxWidth()
-                            .widthIn(max = 680.dp)
+                            .widthIn(max = maxContentW)
                     ) {
-                        Text(
-                            text = "Graha Sphuta • Planetary Positions & Shadbala",
-                            style = MaterialTheme.typography.headlineSmall,
-                            color = MaterialTheme.colorScheme.primary
+                        val metrics = listOf(
+                            Triple("Lagna (Ascendant)", parsed.lagnaRasi.sanskritName, "D-9: ${parsed.navamsaLagnaRasi.sanskritName}"),
+                            Triple("Janma Nakshatra", moonGraha?.nakshatra ?: "—", "Pada ${moonGraha?.pada ?: "—"} · ${moonGraha?.rasi?.sanskritName ?: ""}"),
+                            Triple(
+                                "Peak Strength",
+                                strongestPlanet?.name ?: "—",
+                                strongestPlanet?.let {
+                                    val m = metricsById[it.id]
+                                    if (m != null) "${m.shadbalaPercent}% · ${String.format(Locale.US, "%.2f", m.shadbalaRupas)} Rupas" else it.dignity
+                                } ?: "Calculated"
+                            ),
+                            Triple(
+                                "Motion & State",
+                                "$retrogradeCount R · $combustCount Combust",
+                                if (combustCount > 0) "Controlled combustion observed" else "No combust grahas"
+                            )
                         )
-                        Text(
-                            text = "${parsed.request.place} • ${parsed.request.date} ${parsed.request.time} • Sidereal (Chitrapaksha) • KP Sub-Lords & Avasthas",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        AvHoraResponsiveGrid(
+                            items = metrics,
+                            mobileColumns = 2,
+                            tabletColumns = 2,
+                            desktopColumns = 4
+                        ) { (lbl, value, support) ->
+                            AvHoraMetricTile(
+                                label = lbl,
+                                value = value,
+                                supportingText = support,
+                                tone = if (lbl == "Motion & State" && combustCount > 0) AvHoraTone.CAUTION else AvHoraTone.GOLD
+                            )
+                        }
+                    }
+                }
+
+                // Sortable Analytical Data Table powered by real ParsedHoroscope.grahas
+                item {
+                    AvHoraDataTable(
+                        columns = grahaTableColumns,
+                        rows = parsed.grahas,
+                        caption = "Sidereal Navagraha Ephemeris Table (Tap column header to sort, tap row to inspect)",
+                        selectedRowKey = selectedGrahaId,
+                        rowKeyProvider = { it.id },
+                        onRowClick = { g ->
+                            selectedGrahaId = if (selectedGrahaId == g.id) null else g.id
+                        },
+                        testTag = "grahas_ephemeris_data_table",
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .widthIn(max = maxContentW)
+                    )
+                }
+
+                // Primary Astronomical Evidence Panel for the selected (or strongest) planet
+                item {
+                    val focusGraha = parsed.grahas.firstOrNull { it.id == selectedGrahaId } ?: strongestPlanet
+                    if (focusGraha != null) {
+                        val m = metricsById[focusGraha.id]
+                        AvHoraEvidencePanel(
+                            sourceName = "Brihat Parashara Hora Shastra",
+                            citationRef = "Graha Sthiti · ${focusGraha.name} (${focusGraha.sanskritName})",
+                            devanagariExcerpt = "लग्नं ${parsed.lagnaRasi.sanskritName} · ${focusGraha.sanskritName} ${focusGraha.rasi.sanskritName} (भाव ${focusGraha.house})",
+                            summary = buildString {
+                                append("${focusGraha.name} occupies House ${focusGraha.house} in ${focusGraha.rasi.sanskritName} (${focusGraha.rasi.englishName}) at ${focusGraha.formattedDegree}")
+                                if (focusGraha.nakshatra != "—") {
+                                    append(", positioned in ${focusGraha.nakshatra} Nakshatra (Pada ${focusGraha.pada ?: 1}, Lord ${focusGraha.nakshatraLord})")
+                                }
+                                append(", moving into ${focusGraha.navamsaRasi.sanskritName} in the D-9 Navamsa chart.")
+                            },
+                            astronomicalBasis = buildString {
+                                append("Dignity: ${focusGraha.dignity.ifBlank { "Balanced" }}")
+                                if (m != null) {
+                                    append("  |  Strength: ${m.shadbalaPercent}% (${String.format(Locale.US, "%.2f", m.shadbalaRupas)} Rupas)")
+                                    append("  |  KP Sub-Lord: ${m.kpSubLord}")
+                                    append("  |  Avastha: ${m.baladiAvastha}")
+                                }
+                            },
+                            verificationStatus = when {
+                                focusGraha.isCombust -> "Combust Caution"
+                                m?.isVargottama == true -> "Vargottama"
+                                focusGraha.isRetrograde -> "Vakri (Retrograde)"
+                                else -> "Ephemeris Verified"
+                            },
+                            statusTone = when {
+                                focusGraha.isCombust -> AvHoraTone.WARNING
+                                m?.isVargottama == true -> AvHoraTone.POSITIVE
+                                focusGraha.isRetrograde -> AvHoraTone.CAUTION
+                                else -> AvHoraTone.INFO
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .widthIn(max = maxContentW)
                         )
                     }
                 }
@@ -161,7 +360,7 @@ fun GrahasScreen(
                         },
                         modifier = Modifier
                             .fillMaxWidth()
-                            .widthIn(max = 680.dp)
+                            .widthIn(max = maxContentW)
                     )
                 }
 
@@ -213,6 +412,25 @@ fun GrahasScreen(
                             .fillMaxWidth()
                             .widthIn(max = 680.dp)
                     )
+                }
+
+                // Phase 4 Reusable Verified Data Modules connected directly to the Planets & Ephemeris interface
+                item(key = "grahas_phase4_modules") {
+                    val registrySnapshot = remember(parsed) { AstrologyDataRegistry.buildSnapshot(parsed) }
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .widthIn(max = 680.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        ConjunctionsComponent(snapshot = registrySnapshot)
+                        RetrogradeAndCombustionComponent(snapshot = registrySnapshot)
+                        AspectsComponent(snapshot = registrySnapshot)
+                        BhavabalaComponent(
+                            snapshot = registrySnapshot,
+                            onOpenDestination = onOpenDataCoverage
+                        )
+                    }
                 }
 
                 if (parsed.dashas.isNotEmpty()) {

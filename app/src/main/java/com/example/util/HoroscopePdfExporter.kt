@@ -268,7 +268,7 @@ object HoroscopePdfExporter {
         )
         y += 14f
         canvas.drawText(
-            "Native: $nativeName   •   Birth: ${parsed.request.date} at ${parsed.request.time}   •   Place: ${parsed.request.place} (${parsed.request.latitude}°, ${parsed.request.longitude}°, UTC+${parsed.request.timezone})",
+            "Native: $nativeName   •   Birth: ${parsed.request.date} at ${parsed.request.time}   •   Place: ${parsed.request.place} (${parsed.request.latitude}°, ${parsed.request.longitude}°, ${com.example.data.validation.BirthDataValidator.formatUtcOffset(parsed.request.timezone)})",
             MARGIN,
             y,
             bodyBoldPaint
@@ -353,7 +353,7 @@ object HoroscopePdfExporter {
 
         var ty = y + 14f
         canvas.drawText(
-            "NAVAGRAHA SPHUTA • D-1 RASI • D-9 NAVAMSA • KP SUB-LORD • SHADBALA • AVASTHA",
+            "NAVAGRAHA SPHUTA • D-1 RASI • D-9 NAVAMSA • KP SUB-LORD • APPROX. SHADBALA* • AVASTHA",
             MARGIN + 10f,
             ty,
             sectionHeaderPaint
@@ -363,7 +363,7 @@ object HoroscopePdfExporter {
             String.format(
                 Locale.US,
                 "%-12s %-15s %-4s %-9s %-16s %-10s %-8s %-11s %-12s",
-                "GRAHA", "RASI (SIGN)", "H#", "DEGREE", "NAKSHATRA(P)", "D9 SIGN", "KP SUB", "SHADBALA", "AVASTHA"
+                "GRAHA", "RASI (SIGN)", "H#", "DEGREE", "NAKSHATRA(P)", "D9 SIGN", "KP SUB", "SHADBALA*", "AVASTHA"
             ),
             MARGIN + 10f,
             ty,
@@ -557,15 +557,24 @@ object HoroscopePdfExporter {
         canvas.drawRoundRect(savRect, 8f, 8f, borderPaint)
 
         var sy = y + 14f
+        val savHeader = if (shastra.ashtakavarga.isVerifiedFromApi && shastra.ashtakavarga.houseBindus.size == 12) {
+            "SAV (${shastra.ashtakavarga.totalBindus} BINDUS) & CLASSICAL RAJ / DHANA YOGAS + ACTIVATION WINDOWS"
+        } else {
+            "SAV (UNAVAILABLE IN API PAYLOAD) & CLASSICAL RAJ / DHANA YOGAS + ACTIVATION WINDOWS"
+        }
         canvas.drawText(
-            "SAV (${shastra.ashtakavarga.totalBindus} BINDUS) & CLASSICAL RAJ / DHANA YOGAS + ACTIVATION WINDOWS",
+            savHeader,
             MARGIN + 10f,
             sy,
             sectionHeaderPaint
         )
         sy += 12f
-        val savLine = shastra.ashtakavarga.houseBindus.joinToString("  ") {
-            "H${it.houseNumber}(${it.rasi.shortCode}):${it.bindus}"
+        val savLine = if (shastra.ashtakavarga.isVerifiedFromApi && shastra.ashtakavarga.houseBindus.isNotEmpty()) {
+            shastra.ashtakavarga.houseBindus.joinToString("  ") {
+                "H${it.houseNumber}(${it.rasi.shortCode}):${it.bindus}"
+            }
+        } else {
+            "Sarvashtakavarga bindus not returned by calculation source (not fabricated)."
         }
         canvas.drawText(savLine, MARGIN + 10f, sy, monoPaint)
         sy += 12f

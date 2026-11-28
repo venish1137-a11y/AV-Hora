@@ -200,132 +200,47 @@ fun CosmicStarfieldNebulaBackground(
     isDarkTheme: Boolean,
     modifier: Modifier = Modifier
 ) {
+    val canvasColor = MaterialTheme.colorScheme.background
+    val surfaceVariantColor = MaterialTheme.colorScheme.surfaceVariant
     val goldColor = MaterialTheme.colorScheme.primary
-    val tealColor = MaterialTheme.colorScheme.secondary
-    val tertiaryColor = MaterialTheme.colorScheme.tertiary
-
-    val infiniteTransition = rememberInfiniteTransition(label = "cosmic_nebula_bg")
-    val starPhase by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 32000, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "star_phase"
-    )
-    val nebulaPulse by infiniteTransition.animateFloat(
-        initialValue = 0.78f,
-        targetValue = 1.22f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 4200, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "nebula_pulse"
-    )
-
-    val starCoordinates = remember {
-        listOf(
-            Triple(0.08f, 0.09f, 2.6f),
-            Triple(0.22f, 0.05f, 1.8f),
-            Triple(0.41f, 0.12f, 3.2f),
-            Triple(0.67f, 0.08f, 2.2f),
-            Triple(0.88f, 0.14f, 3.0f),
-            Triple(0.14f, 0.26f, 2.0f),
-            Triple(0.34f, 0.31f, 2.8f),
-            Triple(0.58f, 0.24f, 1.9f),
-            Triple(0.79f, 0.33f, 3.4f),
-            Triple(0.93f, 0.29f, 2.1f),
-            Triple(0.06f, 0.48f, 3.1f),
-            Triple(0.27f, 0.54f, 2.0f),
-            Triple(0.49f, 0.45f, 2.5f),
-            Triple(0.73f, 0.52f, 2.9f),
-            Triple(0.91f, 0.49f, 1.8f),
-            Triple(0.12f, 0.71f, 2.7f),
-            Triple(0.36f, 0.68f, 3.3f),
-            Triple(0.62f, 0.74f, 2.2f),
-            Triple(0.84f, 0.69f, 2.8f),
-            Triple(0.18f, 0.89f, 3.0f),
-            Triple(0.46f, 0.92f, 2.1f),
-            Triple(0.77f, 0.88f, 3.2f)
-        )
-    }
+    val bronzeColor = MaterialTheme.colorScheme.secondary
 
     Canvas(modifier = modifier.fillMaxSize()) {
         val w = size.width
         val h = size.height
 
-        if (isDarkTheme) {
-            drawRect(
-                brush = Brush.verticalGradient(
-                    colors = listOf(
-                        Color(0xFF050716),
-                        Color(0xFF0B102C),
-                        Color(0xFF141842),
-                        Color(0xFF070A1E)
-                    )
-                ),
-                size = size
-            )
-        } else {
-            drawRect(
-                brush = Brush.verticalGradient(
-                    colors = listOf(
-                        Color(0xFFFCF9F2),
-                        Color(0xFFF6EFE2),
-                        Color(0xFFFCF9F2)
-                    )
-                ),
-                size = size
-            )
-        }
-
-        val nebulaAlpha = if (isDarkTheme) 0.16f else 0.08f
-        drawCircle(
-            brush = Brush.radialGradient(
+        drawRect(
+            brush = Brush.verticalGradient(
                 colors = listOf(
-                    goldColor.copy(alpha = nebulaAlpha * nebulaPulse),
-                    Color(0xFF4F46E5).copy(alpha = nebulaAlpha * 0.75f),
-                    Color.Transparent
-                ),
-                center = Offset(w * 0.82f, h * 0.18f),
-                radius = w * 0.72f
+                    canvasColor,
+                    surfaceVariantColor.copy(alpha = if (isDarkTheme) 0.42f else 0.35f),
+                    canvasColor
+                )
             ),
-            radius = w * 0.72f,
-            center = Offset(w * 0.82f, h * 0.18f)
+            size = size
         )
 
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(
-                    tealColor.copy(alpha = (nebulaAlpha * 0.75f) * nebulaPulse),
-                    Color(0xFF7C3AED).copy(alpha = nebulaAlpha * 0.55f),
-                    Color.Transparent
-                ),
-                center = Offset(w * 0.18f, h * 0.78f),
-                radius = w * 0.78f
-            ),
-            radius = w * 0.78f,
-            center = Offset(w * 0.18f, h * 0.78f)
-        )
+        // Subtle classical astronomical astrolabe arc in top-right corner (non-animated, zero clutter)
+        val anchor = Offset(w * 0.94f, h * 0.08f)
+        val baseRadius = min(w, h) * 0.44f
+        val lineAlpha = if (isDarkTheme) 0.07f else 0.08f
 
-        val radPhase = Math.toRadians(starPhase.toDouble())
-        starCoordinates.forEachIndexed { idx, (nx, ny, baseRadius) ->
-            val twinkle = (0.35f + 0.65f * ((sin(radPhase * (1 + (idx % 3)) + idx) + 1.0) / 2.0)).toFloat()
-            val driftY = (sin(radPhase + idx * 0.9) * 6.0).toFloat()
-            val starColor = when (idx % 4) {
-                0 -> goldColor
-                1 -> Color.White
-                2 -> tealColor
-                else -> tertiaryColor
-            }
-            val alphaMultiplier = if (isDarkTheme) 0.75f else 0.30f
+        for (i in 1..3) {
             drawCircle(
-                color = starColor.copy(alpha = (twinkle * alphaMultiplier).coerceIn(0.08f, 0.9f)),
-                radius = baseRadius * (0.85f + 0.3f * twinkle),
-                center = Offset(w * nx, (h * ny) + driftY)
+                color = goldColor.copy(alpha = lineAlpha / i),
+                radius = baseRadius * (i * 0.42f),
+                center = anchor,
+                style = Stroke(width = 1f)
             )
         }
+
+        // Subtle quiet meridian rule on left architectural margin
+        drawLine(
+            color = bronzeColor.copy(alpha = if (isDarkTheme) 0.06f else 0.08f),
+            start = Offset(w * 0.06f, 0f),
+            end = Offset(w * 0.06f, h),
+            strokeWidth = 0.8f
+        )
     }
 }
 
@@ -334,121 +249,32 @@ fun CelestialBannerCanvas(
     modifier: Modifier = Modifier
 ) {
     val goldColor = MaterialTheme.colorScheme.primary
-    val tealColor = MaterialTheme.colorScheme.secondary
-    val tertiaryColor = MaterialTheme.colorScheme.tertiary
-
-    val infiniteTransition = rememberInfiniteTransition(label = "header_3d_orrery")
-    val orbitAngle by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 36000, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "header_orbit_angle"
-    )
-    val pulseGlow by infiniteTransition.animateFloat(
-        initialValue = 0.7f,
-        targetValue = 1.15f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 2800, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "header_pulse_glow"
-    )
+    val bronzeColor = MaterialTheme.colorScheme.secondary
 
     Canvas(modifier = modifier) {
         val w = size.width
         val h = size.height
-        val cx = w * 0.80f
+        val cx = w * 0.92f
         val cy = h * 0.5f
-        val maxRadius = min(w, h) * 0.82f
+        val maxRadius = min(w, h) * 0.95f
 
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(
-                    goldColor.copy(alpha = 0.18f * pulseGlow),
-                    tealColor.copy(alpha = 0.08f),
-                    Color.Transparent
-                ),
+        // Quiet engraved brass armillary rings (zero spinning distraction)
+        for (i in 1..3) {
+            val r = maxRadius * (i / 3f)
+            drawCircle(
+                color = goldColor.copy(alpha = 0.07f + (0.02f * (3 - i))),
+                radius = r,
                 center = Offset(cx, cy),
-                radius = maxRadius * 1.4f
-            ),
-            radius = maxRadius * 1.4f,
-            center = Offset(cx, cy)
-        )
-
-        for (i in 1..4) {
-            val r = maxRadius * (i / 4f)
-            rotate(degrees = orbitAngle * (if (i % 2 == 0) 0.5f else -0.35f), pivot = Offset(cx, cy)) {
-                drawOval(
-                    color = goldColor.copy(alpha = 0.12f + (0.04f * (4 - i))),
-                    topLeft = Offset(cx - r * 1.25f, cy - r * 0.65f),
-                    size = Size(r * 2.5f, r * 1.3f),
-                    style = Stroke(width = 1.6f)
-                )
-            }
-        }
-
-        rotate(degrees = orbitAngle * 0.25f, pivot = Offset(cx, cy)) {
-            for (deg in 0 until 360 step 30) {
-                val rad = Math.toRadians(deg.toDouble())
-                val startR = maxRadius * 0.22f
-                val endR = maxRadius * 1.05f
-                drawLine(
-                    color = goldColor.copy(alpha = 0.14f),
-                    start = Offset(
-                        cx + (startR * cos(rad)).toFloat(),
-                        cy + (startR * sin(rad)).toFloat()
-                    ),
-                    end = Offset(
-                        cx + (endR * cos(rad)).toFloat(),
-                        cy + (endR * sin(rad)).toFloat()
-                    ),
-                    strokeWidth = 1.2f
-                )
-            }
-        }
-
-        val miniPlanets = listOf(
-            Triple(0.55f, 1.0f, goldColor),
-            Triple(0.82f, -1.4f, tealColor),
-            Triple(1.05f, 0.7f, tertiaryColor)
-        )
-        miniPlanets.forEach { (radiusFactor, speed, color) ->
-            val rad = Math.toRadians((orbitAngle * speed).toDouble())
-            val px = cx + (maxRadius * radiusFactor * 1.15f * cos(rad)).toFloat()
-            val py = cy + (maxRadius * radiusFactor * 0.6f * sin(rad)).toFloat()
-            drawCircle(
-                color = color.copy(alpha = 0.35f),
-                radius = 7f * pulseGlow,
-                center = Offset(px, py)
-            )
-            drawCircle(
-                color = color,
-                radius = 3.2f,
-                center = Offset(px, py)
+                style = Stroke(width = 1f)
             )
         }
 
-        val starPositions = listOf(
-            Offset(w * 0.08f, h * 0.22f),
-            Offset(w * 0.19f, h * 0.68f),
-            Offset(w * 0.31f, h * 0.28f),
-            Offset(w * 0.46f, h * 0.74f),
-            Offset(w * 0.58f, h * 0.20f),
-            Offset(w * 0.69f, h * 0.72f),
-            Offset(w * 0.92f, h * 0.30f)
+        drawLine(
+            color = bronzeColor.copy(alpha = 0.09f),
+            start = Offset(cx - maxRadius, cy),
+            end = Offset(cx + maxRadius * 0.4f, cy),
+            strokeWidth = 0.9f
         )
-        starPositions.forEachIndexed { idx, pos ->
-            val starAlpha = (0.25f + (idx % 3) * 0.12f) * pulseGlow
-            drawCircle(
-                color = if (idx % 2 == 0) goldColor.copy(alpha = starAlpha.coerceIn(0f, 1f))
-                else tealColor.copy(alpha = starAlpha.coerceIn(0f, 1f)),
-                radius = if (idx % 3 == 0) 3.6f else 2.2f,
-                center = pos
-            )
-        }
     }
 }
 

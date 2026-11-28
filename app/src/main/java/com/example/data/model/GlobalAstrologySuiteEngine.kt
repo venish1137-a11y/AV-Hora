@@ -305,14 +305,49 @@ object GlobalAstrologySuiteEngine {
         val ayanamsaMin = ((ayanamsa - ayanamsaDeg) * 60.0).toInt()
         val ayanamsaSec = ((((ayanamsa - ayanamsaDeg) * 60.0) - ayanamsaMin) * 60.0).toInt()
 
-        // Accurate mean tropical longitudes + primary equation of center -> sidereal longitudes
-        val sunTrop = norm360(280.46646 + 36000.76983 * t + 1.914602 * sinRad(357.52911 + 35999.05029 * t))
+        // Geocentric Sun & Moon tropical longitudes (Meeus low-precision analytical series)
+        val sunMeanAnom = 357.52911 + 35999.05029 * t
+        val sunTrop = norm360(
+            280.46646 + 36000.76983 * t +
+                1.914602 * sinRad(sunMeanAnom) +
+                0.019993 * sinRad(2.0 * sunMeanAnom)
+        )
         val moonTrop = norm360(218.3165 + 481267.8813 * t + 6.2886 * sinRad(134.963 + 477198.8675 * t))
-        val marsTrop = norm360(355.433 + 19140.2993 * t + 10.691 * sinRad(19.373 + 19139.858 * t))
-        val mercTrop = norm360(252.2509 + 149472.6746 * t + 23.440 * sinRad(174.7948 + 149472.515 * t))
-        val jupTrop = norm360(34.3515 + 3034.9057 * t + 5.555 * sinRad(20.020 + 3034.696 * t))
-        val venTrop = norm360(181.9798 + 58517.8156 * t + 0.7758 * sinRad(50.416 + 58517.803 * t))
-        val satTrop = norm360(50.0774 + 1222.1138 * t + 6.406 * sinRad(317.020 + 1221.551 * t))
+
+        // Earth heliocentric polar coordinates for heliocentric -> geocentric conversion
+        val earthHelioLon = norm360(sunTrop + 180.0)
+        val earthR = 1.00014 - 0.01671 * cosRad(sunMeanAnom)
+        val earthX = earthR * cosRad(earthHelioLon)
+        val earthY = earthR * sinRad(earthHelioLon)
+
+        fun helioToGeo(helioLon: Double, meanAnom: Double, semiMajorAu: Double, ecc: Double): Double {
+            val trueAnom = meanAnom + (2.0 * ecc * 57.2957795) * sinRad(meanAnom)
+            val r = semiMajorAu * (1.0 - ecc * ecc) / (1.0 + ecc * cosRad(trueAnom))
+            val xGeo = r * cosRad(helioLon) - earthX
+            val yGeo = r * sinRad(helioLon) - earthY
+            return norm360(Math.toDegrees(kotlin.math.atan2(yGeo, xGeo)))
+        }
+
+        val marsM = 19.373 + 19139.858 * t
+        val marsHelio = norm360(355.433 + 19140.2993 * t + 10.691 * sinRad(marsM))
+        val marsTrop = helioToGeo(marsHelio, marsM, 1.52368, 0.09340)
+
+        val mercM = 174.7948 + 149472.515 * t
+        val mercHelio = norm360(252.2509 + 149472.6746 * t + 23.440 * sinRad(mercM))
+        val mercTrop = helioToGeo(mercHelio, mercM, 0.38710, 0.20563)
+
+        val jupM = 20.020 + 3034.696 * t
+        val jupHelio = norm360(34.3515 + 3034.9057 * t + 5.555 * sinRad(jupM))
+        val jupTrop = helioToGeo(jupHelio, jupM, 5.20260, 0.04849)
+
+        val venM = 50.416 + 58517.803 * t
+        val venHelio = norm360(181.9798 + 58517.8156 * t + 0.7758 * sinRad(venM))
+        val venTrop = helioToGeo(venHelio, venM, 0.72333, 0.00677)
+
+        val satM = 317.020 + 1221.551 * t
+        val satHelio = norm360(50.0774 + 1222.1138 * t + 6.406 * sinRad(satM))
+        val satTrop = helioToGeo(satHelio, satM, 9.55491, 0.05551)
+
         val rahuTrop = norm360(125.04452 - 1934.136261 * t)
         val ketuTrop = norm360(rahuTrop + 180.0)
 
@@ -979,7 +1014,7 @@ object GlobalAstrologySuiteEngine {
             appendLine("   JAGANNATHA HORA • GLOBAL VEDIC & KP SHASTRA DOSSIER")
             appendLine("═══════════════════════════════════════════════════════════")
             appendLine("Native: ${nativeName.ifBlank { "My Birth Chart" }}")
-            appendLine("Birth Date & Time: ${parsed.request.date} at ${parsed.request.time} (UTC+${parsed.request.timezone})")
+            appendLine("Birth Date & Time: ${parsed.request.date} at ${parsed.request.time} (${com.example.data.validation.BirthDataValidator.formatUtcOffset(parsed.request.timezone)})")
             appendLine("Location: ${parsed.request.place} (${parsed.request.latitude}°, ${parsed.request.longitude}°)")
             appendLine("Ephemeris: ${shastra.avakahada.julianDay} | LMT: ${shastra.avakahada.localMeanTimeOffset} | ${shastra.avakahada.ayanamsaStandard}")
             appendLine()
@@ -1139,4 +1174,6 @@ object GlobalAstrologySuiteEngine {
     }
 
     private fun sinRad(deg: Double): Double = sin(Math.toRadians(deg))
+
+    private fun cosRad(deg: Double): Double = cos(Math.toRadians(deg))
 }

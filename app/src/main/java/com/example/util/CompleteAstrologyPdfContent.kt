@@ -171,16 +171,20 @@ object CompleteAstrologyPdfContent {
             ),
             AstrologyRuleGuide(
                 ruleNumber = 3,
-                title = "Planetary Strength (Shadbala %), Dignities & Age States (Avastha)",
-                simpleExplanation = "Shadbala measures a planet's total power across 6 tests (position, direction, time, motion, natural brightness, and aspects). 100%+ means full strength. Dignity shows comfort: Exalted (guest of honor), Own Sign (at home), Friendly (welcome), or Debilitated (needs extra care). Baladi Avastha shows readiness: Yuva (Youth) delivers peak results, Kumara/Proudha steady results, and Bala/Vriddha gentler results.",
-                howItAppliesToYou = "Every planet's exact Shadbala %, dignity, and readiness state is charted visually in Chapter 2 with a simple meaning for your daily life.",
+                title = "Planetary Strength (Approx. Shadbala Index), Dignities & Age States (Avastha)",
+                simpleExplanation = "Classical Shadbala measures a planet's total power across 6 tests (position, direction, time, motion, natural brightness, and aspects). Note: this report displays an approximate heuristic strength index derived from dignity, house placement, retrograde status, and Vargottama alignment until full 6-fold classical Shadbala is added.",
+                howItAppliesToYou = "Every planet's approximate strength index %, dignity, and readiness state is charted visually in Chapter 2 with a simple meaning for your daily life.",
                 sourceCitation = "Brihat Parashara Hora Shastra (#30, Ch. 27 & 45) • Saravali (#33) • Phaladeepika (#32)"
             ),
             AstrologyRuleGuide(
                 ruleNumber = 4,
                 title = "337-Point Sarvashtakavarga (SAV) & 4 Pillars of Life (Purushartha)",
                 simpleExplanation = "Every birth chart receives exactly 337 total strength points ('Bindus') distributed across all 12 houses. 28 is the neutral benchmark: 30+ bindus makes that house naturally abundant and smoother; under 25 means that area grows best with patience and deliberate care. Grouping houses shows your 4 Life Pillars: Dharma (1-5-9 Purpose), Artha (2-6-10 Career & Money), Kama (3-7-11 Relationships & Desires), and Moksha (4-8-12 Inner Peace & Wisdom).",
-                howItAppliesToYou = "Your strongest house is House ${peakHouse?.houseNumber ?: 11} (${peakHouse?.bindus ?: 30} bindus — ${simpleHouseShort(peakHouse?.houseNumber ?: 11)}), while House ${softHouse?.houseNumber ?: 8} (${softHouse?.bindus ?: 22} bindus) asks for mindful steadiness. Pillar Totals: Dharma ${shastra.ashtakavarga.dharmaTotal}, Artha ${shastra.ashtakavarga.arthaTotal}, Kama ${shastra.ashtakavarga.kamaTotal}, Moksha ${shastra.ashtakavarga.mokshaTotal}.",
+                howItAppliesToYou = if (shastra.ashtakavarga.isVerifiedFromApi && peakHouse != null && softHouse != null) {
+                    "Your strongest house is House ${peakHouse.houseNumber} (${peakHouse.bindus} bindus — ${simpleHouseShort(peakHouse.houseNumber)}), while House ${softHouse.houseNumber} (${softHouse.bindus} bindus) asks for mindful steadiness. Pillar Totals: Dharma ${shastra.ashtakavarga.dharmaTotal}, Artha ${shastra.ashtakavarga.arthaTotal}, Kama ${shastra.ashtakavarga.kamaTotal}, Moksha ${shastra.ashtakavarga.mokshaTotal}."
+                } else {
+                    "Sarvashtakavarga (SAV) house bindus were not returned in the current API payload and are intentionally left unavailable rather than estimated."
+                },
                 sourceCitation = "Brihat Parashara Hora Shastra (#30, Ch. 66–72) • Phaladeepika (#32, Ch. 23) • Jataka Parijata (#34)"
             ),
             AstrologyRuleGuide(
